@@ -7,6 +7,7 @@ export interface VoiceStateUpdate {
   connectionId: string
   // null when the connection left
   channelId: string | null
+  selfStream?: boolean
   // Only goes up for the participant, but a leave keeps the version of the connection's last state.
   // A live connection ignores older versions; an ended one also ignores its own, so it cannot come back.
   version?: number
@@ -21,9 +22,21 @@ export interface PresenceDelta {
   entered?: string
 }
 
+// One connection's screen share toggle inside the same channel
+export interface StreamDelta {
+  guildId: string
+  userId: string
+  connectionId: string
+  channelId: string
+  streaming: boolean
+}
+
+export type VoiceStateDelta = { kind: 'presence'; delta: PresenceDelta } | { kind: 'stream'; delta: StreamDelta }
+
 interface Connection {
   userId: string
   channelId: string
+  selfStream: boolean
   version?: number
 }
 
@@ -42,7 +55,7 @@ export class VoicePresenceTracker {
     const connections = new Map<string, Connection>()
     for (const state of states) {
       if (state.channelId === null) continue
-      connections.set(state.connectionId, { userId: state.userId, channelId: state.channelId, version: state.version })
+      connections.set(state.connectionId, { userId: state.userId, channelId: state.channelId, selfStream: state.selfStream === true, version: state.version })
     }
     this.guilds.set(guildId, connections)
   }
@@ -80,11 +93,12 @@ export class VoicePresenceTracker {
       .map(([connectionId, connection]) => ({ connectionId, channelId: connection.channelId }))
   }
 
-  // Undefined when the connection did not change channel: a duplicate, a stale update, a mute,
+  // Undefined when neither channel nor stream state changed: a duplicate, a stale update, a mute,
   // or the end of a connection that was never seen
-  public apply(update: VoiceStateUpdate, now = Date.now()): PresenceDelta | undefined {
+  public apply(update: VoiceStateUpdate, now = Date.now()): VoiceStateDelta | undefined {
     this.pruneEnded(now)
     const { guildId, userId, connectionId, channelId, version } = update
+    const nextStream = update.selfStream === true
     let connections = this.guilds.get(guildId)
     if (!connections) {
       connections = new Map()
@@ -102,12 +116,16 @@ export class VoicePresenceTracker {
       connections.delete(connectionId)
       if (version !== undefined) this.ended.set(endedKey, { version, at: now })
     } else {
-      connections.set(connectionId, { userId, channelId, version })
+      connections.set(connectionId, { userId, channelId, selfStream: nextStream, version })
       this.ended.delete(endedKey)
     }
 
-    if (channelId === (previous?.channelId ?? null)) return
-    return { guildId, userId, connectionId, left: previous?.channelId, entered: channelId ?? undefined }
+    if (channelId !== (previous?.channelId ?? null)) {
+      return { kind: 'presence', delta: { guildId, userId, connectionId, left: previous?.channelId, entered: channelId ?? undefined } }
+    }
+    if (previous && channelId !== null && previous.selfStream !== nextStream) {
+      return { kind: 'stream', delta: { guildId, userId, connectionId, channelId, streaming: nextStream } }
+    }
   }
 
   private countChannels(guildId: string, userId: string) {

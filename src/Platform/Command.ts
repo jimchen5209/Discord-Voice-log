@@ -2,9 +2,9 @@ import type { Embed } from './Embed'
 import type { GuildKey } from './Scope'
 import type { MemberView } from './Views'
 
-export type CommandName = 'voice.join' | 'voice.leave' | 'voice.tts' | 'log.set' | 'log.unset' | 'log.language' | 'refresh_cache'
+export type CommandName = 'voice.join' | 'voice.leave' | 'voice.tts' | 'voice.fallback.set' | 'voice.fallback.reset' | 'log.set' | 'log.unset' | 'log.language' | 'refresh_cache'
 
-// Option names of voice.tts, used by every platform's command definition and by the handler
+// Option names shared by voice.tts and voice.fallback.set, used by every platform's command definition and by the handlers
 export const TTS_OPTION = {
   enabled: 'enabled',
   provider: 'provider',

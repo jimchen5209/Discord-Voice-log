@@ -12,6 +12,7 @@ import { commandRefreshCache } from './RefreshCache'
 import { commandSetTTS } from './SetTts'
 import { commandSetVoiceLog } from './SetVoiceLog'
 import { commandUnsetVoiceLog } from './UnsetVoiceLog'
+import { commandResetVoiceFallback, commandSetVoiceFallback } from './VoiceFallback'
 
 export class VoiceLogCommands {
   private voiceLog: VoiceLog
@@ -46,6 +47,10 @@ export class VoiceLogCommands {
         return commandLeave(this.deps(), request)
       case 'voice.tts':
         return commandSetTTS(this.deps(), request)
+      case 'voice.fallback.set':
+        return commandSetVoiceFallback(this.deps(), request)
+      case 'voice.fallback.reset':
+        return commandResetVoiceFallback(this.deps(), request)
       case 'log.set':
         return commandSetVoiceLog(this.deps(), request)
       case 'log.unset':

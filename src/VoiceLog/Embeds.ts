@@ -77,6 +77,14 @@ export function genVoiceLogEmbed(
       color = 10448150
       content = vsprintf('%0s ▶ %1s', [oldChannel?.name, newChannel?.name])
       break
+    case 'stream_start':
+      color = 9520895
+      content = vsprintf(i18n.get(lang).display.voice_log.stream_started, [newChannel?.name])
+      break
+    case 'stream_end':
+      color = 7232394
+      content = vsprintf(i18n.get(lang).display.voice_log.stream_ended, [newChannel?.name])
+      break
     default:
       color = 6776679
       content = 'Unknown type'

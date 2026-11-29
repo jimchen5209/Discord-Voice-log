@@ -2,6 +2,8 @@
   "voice_log": {
     "joined": "Joined %s",
     "left": "Left %s",
+    "stream_started": "Started streaming in %s",
+    "stream_ended": "Stopped streaming in %s",
     "connection_mobile": "Mobile",
     "connection_desktop": "Desktop"
   },
@@ -29,7 +31,11 @@
     "tts_voice_lang": "TTS Voice Language",
     "tts_voice_name": "TTS Voice Name",
     "tts_yes": "Yes",
-    "tts_no": "No"
+    "tts_no": "No",
+    "fallback_success": "Voice event TTS fallback configuration updated",
+    "fallback_current": "Voice event TTS fallback configuration",
+    "fallback_reset": "Voice event TTS fallback settings reset to defaults",
+    "fallback_default": "%s (default)"
   },
   "voice_tts": {
     "text_message": "%0s says: %1s",
@@ -50,6 +56,8 @@
     "message_role_mention": "@[Role %s]",
     "message_role_mention_unknown": "@[Unknown role]",
     "message_link": "[Link %s]",
-    "stream_request": "%0s, please stream %1s."
+    "stream_request": "%0s, please stream %1s.",
+    "stream_started": "%0s started streaming.",
+    "stream_ended": "%0s stopped streaming."
   }
 }

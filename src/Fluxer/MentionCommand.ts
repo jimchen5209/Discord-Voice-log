@@ -30,8 +30,8 @@ function noArguments(name: CommandName, args: string[]): ParsedCommand {
   return { kind: 'command', name }
 }
 
-// voice tts key=value ...; with none, the current settings are shown as with /voice tts
-function parseTts(args: string[]): ParsedCommand {
+// voice tts / voice fallback set key=value ...; with none, the current settings are shown
+function parseTtsOptions(name: 'voice.tts' | 'voice.fallback.set', args: string[]): ParsedCommand {
   const options: Record<string, unknown> = {}
   for (const arg of args) {
     const separator = arg.indexOf('=')
@@ -47,7 +47,7 @@ function parseTts(args: string[]): ParsedCommand {
       options[key] = value
     }
   }
-  return { kind: 'command', name: 'voice.tts', options }
+  return { kind: 'command', name, options }
 }
 
 // Undefined when the message is not a command
@@ -66,9 +66,19 @@ export function parseCommand(content: string, selfId: string): ParsedCommand | u
         case 'leave':
           return noArguments('voice.leave', args)
         case 'tts':
-          return parseTts(args)
+          return parseTtsOptions('voice.tts', args)
+        case 'fallback': {
+          const [subcommand, ...subargs] = args
+          switch (subcommand?.toLowerCase()) {
+            case 'set':
+              return parseTtsOptions('voice.fallback.set', subargs)
+            case 'reset':
+              return noArguments('voice.fallback.reset', subargs)
+          }
+          return { kind: 'invalid', error: 'Use voice fallback set or voice fallback reset' }
+        }
       }
-      return { kind: 'invalid', error: 'Use voice join, voice leave or voice tts' }
+      return { kind: 'invalid', error: 'Use voice join, voice leave, voice tts or voice fallback' }
     case 'log':
       switch (command?.toLowerCase()) {
         case 'set':
@@ -89,13 +99,16 @@ export function parseCommand(content: string, selfId: string): ParsedCommand | u
 
 // trigger: the label shown before each command, e.g. "@VoiceLog"; languages: [key, display name]
 export function genHelpEmbed(trigger: string, languages: [string, string][], providerIds: string[], error?: string): Embed {
+  const ttsUsage = TTS_OPTION_NAMES.map((name) => (name === TTS_OPTION.enabled ? `[${name}=true|false]` : `[${name}=...]`)).join(' ')
   const lines = [
     `\`${trigger} log set [language]\`: Set and enable voiceLog in this channel (admin)`,
     `\`${trigger} log unset\`: Disable voiceLog (admin)`,
     `\`${trigger} log language <language>\`: Set voiceLog language (admin)`,
     `\`${trigger} voice join\`: Make bot join your channel (admin)`,
     `\`${trigger} voice leave\`: Make bot leave channel (admin)`,
-    `\`${trigger} voice tts ${TTS_OPTION_NAMES.map((name) => (name === TTS_OPTION.enabled ? `[${name}=true|false]` : `[${name}=...]`)).join(' ')}\`: Voice Message TTS setting (admin)`,
+    `\`${trigger} voice tts ${ttsUsage}\`: Voice Message TTS setting (admin)`,
+    `\`${trigger} voice fallback set ${ttsUsage}\`: Set or view voice event TTS fallback (admin)`,
+    `\`${trigger} voice fallback reset\`: Reset voice event TTS fallback overrides to defaults (admin)`,
     `\`${trigger} refresh_cache\`: Refresh TTS caches (bot admin)`
   ]
   return {

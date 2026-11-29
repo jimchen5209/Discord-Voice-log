@@ -14,12 +14,16 @@ export interface IVoiceMessageTTS {
   voiceName: string
 }
 
+// Empty string fields fall back to config.json systemVoice (and en_US for messageLang)
+export type IVoiceFallbackTTS = IVoiceMessageTTS
+
 export interface IServerConfig {
   // The guild id within the scope of the row (platform, instanceId)
   serverID: string
   lang: string
   channelID: string
   voiceMessageTTS: IVoiceMessageTTS
+  voiceFallback: IVoiceFallbackTTS
 }
 
 function toServerConfig(data: PrismaServerConfig): IServerConfig {
@@ -31,6 +35,13 @@ function toServerConfig(data: PrismaServerConfig): IServerConfig {
       provider: data.ttsProvider,
       voiceLang: data.ttsVoiceLang,
       voiceName: data.ttsVoiceName
+    },
+    voiceFallback: {
+      enabled: data.fallbackEnabled,
+      messageLang: data.fallbackMessageLang,
+      provider: data.fallbackProvider,
+      voiceLang: data.fallbackVoiceLang,
+      voiceName: data.fallbackVoiceName
     }
   }
 }
@@ -73,6 +84,13 @@ export class DbServerConfigManager {
       provider: DEFAULT_TTS_PROVIDER,
       voiceLang: 'en-US',
       voiceName: 'en-US-Wavenet-A'
+    },
+    voiceFallback: IVoiceFallbackTTS = {
+      enabled: false,
+      messageLang: '',
+      provider: '',
+      voiceLang: '',
+      voiceName: ''
     }
   ) {
     const label = labelOf(guild)
@@ -85,7 +103,12 @@ export class DbServerConfigManager {
       ttsMessageLang: voiceMessageTTS.messageLang,
       ttsProvider: voiceMessageTTS.provider,
       ttsVoiceLang: voiceMessageTTS.voiceLang,
-      ttsVoiceName: voiceMessageTTS.voiceName
+      ttsVoiceName: voiceMessageTTS.voiceName,
+      fallbackEnabled: voiceFallback.enabled,
+      fallbackMessageLang: voiceFallback.messageLang,
+      fallbackProvider: voiceFallback.provider,
+      fallbackVoiceLang: voiceFallback.voiceLang,
+      fallbackVoiceName: voiceFallback.voiceName
     }
 
     try {
@@ -177,6 +200,21 @@ export class DbServerConfigManager {
         ttsProvider: voiceMessageTTS.provider,
         ttsVoiceLang: voiceMessageTTS.voiceLang,
         ttsVoiceName: voiceMessageTTS.voiceName
+      }
+    })
+    return toServerConfig(result)
+  }
+
+  public async updateVoiceFallback(guild: GuildKey, voiceFallback: IVoiceFallbackTTS) {
+    this.logger.debug(`Updating voice fallback config for ${labelOf(guild)}: enabled=${voiceFallback.enabled}, provider=${voiceFallback.provider || '(default)'}`)
+    const result = await this.prisma.serverConfig.update({
+      where: whereOf(guild),
+      data: {
+        fallbackEnabled: voiceFallback.enabled,
+        fallbackMessageLang: voiceFallback.messageLang,
+        fallbackProvider: voiceFallback.provider,
+        fallbackVoiceLang: voiceFallback.voiceLang,
+        fallbackVoiceName: voiceFallback.voiceName
       }
     })
     return toServerConfig(result)

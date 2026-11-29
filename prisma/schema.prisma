@@ -22,6 +22,13 @@ model ServerConfig {
   ttsVoiceLang        String   @default("en-US")
   ttsVoiceName        String   @default("en-US-Wavenet-A")
 
+  // Voice Event Fallback TTS Settings (empty strings fall back to config systemVoice / en_US)
+  fallbackEnabled     Boolean  @default(false)
+  fallbackMessageLang String   @default("")
+  fallbackProvider    String   @default("")
+  fallbackVoiceLang   String   @default("")
+  fallbackVoiceName   String   @default("")
+
   @@id([platform, instanceId, serverID])
   @@map("serverConfig")
 }

@@ -1,14 +1,16 @@
 import { existsSync as exists, mkdirSync as mkDir } from 'node:fs'
+import { vsprintf } from 'sprintf-js'
 import type { ILogObj, Logger } from 'tslog'
 import type { App } from '../App/App'
 import { memberAssetDir } from '../Audio/AssetPaths'
-import type { Audio } from '../Audio/Audio'
-import type { DbServerConfigManager } from '../Db/ServerConfig'
+import type { Audio, TTSRequest } from '../Audio/Audio'
+import type { DbServerConfigManager, IServerConfig } from '../Db/ServerConfig'
 import type { PlatformRuntime } from '../Platform/Runtime'
 import { type GuildKey, guildKeyString } from '../Platform/Scope'
-import type { ChannelView, ConnectionView, MemberView, MessageView, VoicePresenceChange } from '../Platform/Views'
+import type { ChannelView, ConnectionView, MemberView, MessageView, VoicePresenceChange, VoiceStreamChange } from '../Platform/Views'
 import type { Lang } from '../Shared/Lang'
 import type { CacheRefresh } from './CacheRefresh'
+import { DEFAULT_FALLBACK_MESSAGE_LANG } from './CommandHandlers/VoiceFallback'
 import { VoiceLogCommands } from './CommandHandlers/VoiceLogCommands'
 import { genVoiceLogEmbed } from './Embeds'
 import { parseMessage } from './MessageText'
@@ -53,6 +55,7 @@ export class VoiceLog {
 
     platform.onMessage((message) => this.onMessage(message))
     platform.onVoicePresence((change) => this.onVoicePresence(change))
+    platform.onVoiceStream((change) => this.onVoiceStream(change))
     platform.onCommand((request) => this._command.handle(request))
     platform.onReady(() => this.start())
   }
@@ -105,6 +108,54 @@ export class VoiceLog {
     if (left && entered) this.onSwitch(member, guildName, entered, left, connection)
     else if (entered) this.onJoin(member, guildName, entered, connection)
     else if (left) this.onLeave(member, guildName, left, connection)
+  }
+
+  private onVoiceStream(change: VoiceStreamChange) {
+    const { member, guildName, channel, streaming, connection } = change
+    if (member.userId === this.platform.selfUserId()) return
+    const guild = member.scope
+    const action = streaming ? 'started' : 'stopped'
+    this.logger.debug(
+      `Queue (${this.queueLength + 1}): User ${member.username} (${member.userId}) ${action} streaming in voice channel ${channel.name} (${channel.channelId}) in guild ${guildName} (${guild.guildId})`
+    )
+    this.enqueue(async () => {
+      this.logger.info(
+        `User ${member.username} (${member.userId}) ${action} streaming in voice channel ${channel.name} (${channel.channelId}) in guild ${guildName} (${guild.guildId})`
+      )
+      const data = await this._serverConfig.get(guild)
+      const eventType = streaming ? 'stream_start' : 'stream_end'
+      if (data && data.channelID !== '') {
+        this.platform.text.send({ scope: guild, channelId: data.channelID }, [genVoiceLogEmbed(this.lang, member, data.lang, eventType, undefined, channel, connection)])
+      }
+      const voice = this._voice.voiceIn(guild, channel.channelId)
+      if (voice) {
+        const fallbackTts = data ? this.resolveFallbackTts(data, streaming ? 'stream_started' : 'stream_ended', member) : undefined
+        this.audio.announceMember(voice.playback, member, eventType, undefined, fallbackTts)
+        this.resetContinuousSpeaker(guild, channel.channelId)
+      }
+    })
+  }
+
+  // Builds a TTS fallback request when voiceFallback is enabled; unset fields fall back to config systemVoice and en_US
+  private resolveFallbackTts(data: IServerConfig, textKey: string, member: MemberView): TTSRequest | undefined {
+    const fallback = data.voiceFallback
+    if (!fallback.enabled) return undefined
+    const system = this.audio.systemVoice()
+    const provider = fallback.provider || system.provider
+    const reason = this.audio.unavailableReason(provider)
+    if (reason) {
+      this._logger.error(`Guild ${data.serverID} uses unavailable fallback TTS provider "${provider}": ${reason}`)
+      return undefined
+    }
+    const messageLang = fallback.messageLang || DEFAULT_FALLBACK_MESSAGE_LANG
+    const template = this.lang.get(messageLang).display.voice_tts[textKey]
+    if (!template) return undefined
+    return {
+      provider,
+      text: vsprintf(template, [member.displayName]),
+      lang: fallback.voiceLang || system.lang,
+      voice: fallback.voiceName || system.voice
+    }
   }
 
   private async onJoin(member: MemberView, guildName: string, newChannel: ChannelView, connection?: ConnectionView) {

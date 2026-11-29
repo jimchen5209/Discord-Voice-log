@@ -4,12 +4,12 @@ import type { FluxerInstanceConfig } from '../Config/Types'
 import type { CommandReply, CommandRequest } from '../Platform/Command'
 import type { PlatformRuntime } from '../Platform/Runtime'
 import type { GuildKey, PlatformScope } from '../Platform/Scope'
-import type { ConnectionView, MemberView, MessageView, VoicePresenceChange } from '../Platform/Views'
+import type { ConnectionView, MemberView, MessageView, VoicePresenceChange, VoiceStreamChange } from '../Platform/Views'
 import type { Lang } from '../Shared/Lang'
 import { discoverInstance, isTrustedEndpoint } from './Discovery'
 import { fluxerGuild, toChannelView, toFluxerEmbed, toMemberView, toMessageView } from './Mapping'
 import { genHelpEmbed, isCommand, parseCommand } from './MentionCommand'
-import { type PresenceDelta, VoicePresenceTracker, type VoiceStateUpdate } from './Presence'
+import { type PresenceDelta, type StreamDelta, VoicePresenceTracker, type VoiceStateUpdate } from './Presence'
 import { FluxerTextOutput } from './TextOutput'
 import { FluxerVoicePlayback } from './Voice/Playback'
 
@@ -37,6 +37,8 @@ interface WireVoiceState {
   session_id?: string | null
   // biome-ignore lint/style/useNamingConvention: Fluxer field name
   is_mobile?: boolean
+  // biome-ignore lint/style/useNamingConvention: Fluxer field name
+  self_stream?: boolean
   version?: number
   // The participant's member object, with its user; only the fields this runtime checks are listed
   member?: { user?: { username?: string; bot?: boolean } } | null
@@ -45,6 +47,12 @@ interface WireVoiceState {
 // A connection's change with what is needed to report it
 interface ConnectionChange {
   delta: PresenceDelta
+  connection: ConnectionView
+  payload: WireVoiceState['member']
+}
+
+interface ConnectionStreamChange {
+  delta: StreamDelta
   connection: ConnectionView
   payload: WireVoiceState['member']
 }
@@ -62,7 +70,14 @@ type GuildMemberData = ConstructorParameters<typeof GuildMember>[1]
 function toUpdate(guildId: string, state: WireVoiceState): VoiceStateUpdate | undefined {
   // Without a connection id the update cannot be told apart from the user's other connections
   if (!state.user_id || !state.connection_id) return undefined
-  return { guildId, userId: state.user_id, connectionId: state.connection_id, channelId: state.channel_id ?? null, version: state.version }
+  return {
+    guildId,
+    userId: state.user_id,
+    connectionId: state.connection_id,
+    channelId: state.channel_id ?? null,
+    selfStream: state.self_stream === true,
+    version: state.version
+  }
 }
 
 // Warnings and errors of the SDK go to this runtime's log
@@ -119,6 +134,7 @@ export class Fluxer implements PlatformRuntime {
   private readyHandlers: (() => void)[] = []
   private messageHandler: ((message: MessageView) => void) | undefined
   private presenceHandler: ((change: VoicePresenceChange) => void) | undefined
+  private streamHandler: ((change: VoiceStreamChange) => void) | undefined
   private commandHandler: ((request: CommandRequest) => Promise<void>) | undefined
 
   // lang and ttsProviderIds are listed in the help reply
@@ -149,6 +165,10 @@ export class Fluxer implements PlatformRuntime {
 
   public onVoicePresence(handler: (change: VoicePresenceChange) => void) {
     this.presenceHandler = handler
+  }
+
+  public onVoiceStream(handler: (change: VoiceStreamChange) => void) {
+    this.streamHandler = handler
   }
 
   public onCommand(handler: (request: CommandRequest) => Promise<void>) {
@@ -243,14 +263,20 @@ export class Fluxer implements PlatformRuntime {
 
   private onVoiceState(client: Client, state: WireVoiceState) {
     this.logger.debug(
-      `Raw voice state: guild ${state.guild_id ?? '-'} user ${state.user_id} session ${state.session_id ?? '-'} connection ${state.connection_id ?? '-'} channel ${state.channel_id ?? '-'} version ${state.version ?? '-'}${state.is_mobile ? ' mobile' : ''}`
+      `Raw voice state: guild ${state.guild_id ?? '-'} user ${state.user_id} session ${state.session_id ?? '-'} connection ${state.connection_id ?? '-'} channel ${state.channel_id ?? '-'} version ${state.version ?? '-'}${state.is_mobile ? ' mobile' : ''}${state.self_stream ? ' stream' : ''}`
     )
     // Calls have no guild
     if (!state.guild_id) return
     const update = toUpdate(state.guild_id, state)
     if (!update) return
-    const delta = this.tracker.apply(update)
-    if (!delta) return
+    const result = this.tracker.apply(update)
+    if (!result) return
+    if (result.kind === 'stream') {
+      const connection: ConnectionView = { id: result.delta.connectionId, mobile: state.is_mobile === true }
+      this.queueStream(client, { delta: result.delta, connection, payload: state.member })
+      return
+    }
+    const delta = result.delta
     // Counted now, as the report can be held (see SWITCH_GRACE_MS) while other connections change
     const others = (channelId: string | undefined) =>
       channelId !== undefined && this.tracker.connectionsIn(delta.guildId, delta.userId, channelId) > (channelId === delta.entered ? 1 : 0)
@@ -308,6 +334,14 @@ export class Fluxer implements PlatformRuntime {
       })
   }
 
+  private queueStream(client: Client, change: ConnectionStreamChange) {
+    this.presenceQueue = this.presenceQueue
+      .then(() => this.reportStream(client, change))
+      .catch((error) => {
+        this.logger.error('Failed to report a voice stream change:', error)
+      })
+  }
+
   // The member in the voice state first, as it is still there when the user has just left or been removed from the guild;
   // then the cache, then the API. When none has the user, the change is still reported, with the user id as the name.
   private async resolveMember(guild: Guild, userId: string, payload: WireVoiceState['member']): Promise<MemberView> {
@@ -334,6 +368,17 @@ export class Fluxer implements PlatformRuntime {
     if (!left && !entered) return
     const member = await this.resolveMember(guild, delta.userId, payload)
     this.presenceHandler({ member, guildName: guild.name, left, entered, connection })
+  }
+
+  private async reportStream(client: Client, { delta, connection, payload }: ConnectionStreamChange) {
+    if (!this.streamHandler) return
+    const guild = client.guilds.get(delta.guildId)
+    if (!guild) return
+    const key = fluxerGuild(this.scope, guild.id)
+    const channel = toChannelView(client, key, delta.channelId)
+    if (!channel) return
+    const member = await this.resolveMember(guild, delta.userId, payload)
+    this.streamHandler({ member, guildName: guild.name, channel, streaming: delta.streaming, connection })
   }
 
   private onMessageCreate(client: Client, message: Message) {
