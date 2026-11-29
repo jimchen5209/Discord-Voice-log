@@ -237,8 +237,9 @@ export class VoiceLog {
           // One more / one less connection of a member already in the channel; falls back to the event itself
           const isOld = announcement.channel === oldChannel
           const others = isOld ? connection?.othersInLeft : connection?.othersInEntered
-          if (others) this.audio.announceMember(voice.playback, member, isOld ? 'connection_removed' : 'connection_added', announcement.type)
-          else this.audio.announceMember(voice.playback, member, announcement.type)
+          const type = others ? (isOld ? 'connection_removed' : 'connection_added') : announcement.type
+          const fallbackTts = data ? this.resolveFallbackTts(data, `member_${type}`, member) : undefined
+          this.audio.announceMember(voice.playback, member, type, others ? announcement.type : undefined, fallbackTts)
           this.resetContinuousSpeaker(guild, channelId)
         }
       }

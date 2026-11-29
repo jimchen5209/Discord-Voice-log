@@ -58,6 +58,12 @@
     "message_link": "[連結 %s]",
     "stream_request": "%0s，請直播 %1s。",
     "stream_started": "%0s 開始了直播。",
-    "stream_ended": "%0s 結束了直播。"
+    "stream_ended": "%0s 結束了直播。",
+    "member_join": "%0s 加入了頻道。",
+    "member_left": "%0s 離開了頻道。",
+    "member_switched_in": "%0s 切換進了頻道。",
+    "member_switched_out": "%0s 切換離開了頻道。",
+    "member_connection_added": "%0s 新增了一個連線。",
+    "member_connection_removed": "%0s 關閉了一個連線。"
   }
 }

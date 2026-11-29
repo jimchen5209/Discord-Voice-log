@@ -58,6 +58,12 @@
     "message_link": "[Link %s]",
     "stream_request": "%0s, please stream %1s.",
     "stream_started": "%0s started streaming.",
-    "stream_ended": "%0s stopped streaming."
+    "stream_ended": "%0s stopped streaming.",
+    "member_join": "%0s joined the channel.",
+    "member_left": "%0s left the channel.",
+    "member_switched_in": "%0s switched into the channel.",
+    "member_switched_out": "%0s switched out of the channel.",
+    "member_connection_added": "%0s opened another connection.",
+    "member_connection_removed": "%0s closed one connection."
   }
 }
