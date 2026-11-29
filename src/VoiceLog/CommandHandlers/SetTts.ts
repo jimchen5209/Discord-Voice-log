@@ -5,20 +5,16 @@ import { beginCommand, type CommandDeps, requireVoice } from './Guard'
 
 const ERR_MISSING_LANG = 'Language not exist.'
 
-export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) {
-  const begun = await beginCommand(deps, request, 'manageMessages')
-  if (!begun) return
-  if (!(await requireVoice(deps, request))) return
-  const { data } = begun
-
-  const options = request.options as Partial<Record<string, unknown>> | undefined
-  if (!options) {
-    await request.reply.send([genErrorMessage('Please provide at least one option to change.')], { private: true })
-    return
-  }
+// Options of voice.tts and voice.fallback.set as a partial config; undefined after replying with the error
+export async function parseTtsOptions(
+  deps: CommandDeps,
+  request: CommandRequest,
+  options: Partial<Record<string, unknown>>,
+  command: string
+): Promise<Partial<IVoiceMessageTTS> | undefined> {
   // A client with the old command definition still sends `type` (now `provider`); refuse instead of a false success
   if (Object.keys(options).some((key) => !TTS_OPTION_NAMES.includes(key))) {
-    await request.reply.send([genErrorMessage('Unknown option. Restart Discord to load the latest /voice tts command.')], { private: true })
+    await request.reply.send([genErrorMessage(`Unknown option. Restart Discord to load the latest ${command} command.`)], { private: true })
     return
   }
 
@@ -33,7 +29,7 @@ export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) 
     const reason = deps.audio.unavailableReason(provider)
     if (reason) {
       // The reason can name config keys, so it only goes to the log
-      deps.logger.warn(`Guild ${request.guild.guildId} cannot use TTS provider "${provider}": ${reason}`)
+      deps.logger.warn(`Guild ${request.guild.guildId} cannot use TTS provider "${provider}" for ${command}: ${reason}`)
       await request.reply.send([genErrorMessage('This voice is currently unavailable.')], { private: true })
       return
     }
@@ -48,6 +44,22 @@ export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) 
   }
   if (typeof voiceLang === 'string') ttsConfig.voiceLang = voiceLang
   if (typeof voiceName === 'string') ttsConfig.voiceName = voiceName
+  return ttsConfig
+}
+
+export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) {
+  const begun = await beginCommand(deps, request, 'manageMessages')
+  if (!begun) return
+  if (!(await requireVoice(deps, request))) return
+  const { data } = begun
+
+  const options = request.options as Partial<Record<string, unknown>> | undefined
+  if (!options) {
+    await request.reply.send([genErrorMessage('Please provide at least one option to change.')], { private: true })
+    return
+  }
+  const ttsConfig = await parseTtsOptions(deps, request, options, '/voice tts')
+  if (!ttsConfig) return
 
   try {
     const updated = await deps.voiceLog.text.setVoiceMessageTTS(request.guild, ttsConfig)
