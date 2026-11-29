@@ -1,5 +1,5 @@
 import type { ILogObj, Logger } from 'tslog'
-import type { DbServerConfigManager, IVoiceMessageTTS } from '../Db/ServerConfig'
+import type { DbServerConfigManager, IVoiceFallbackTTS, IVoiceMessageTTS } from '../Db/ServerConfig'
 import type { GuildKey } from '../Platform/Scope'
 import type { TextOutput } from '../Platform/TextOutput'
 import type { Lang } from '../Shared/Lang'
@@ -66,6 +66,13 @@ export class VoiceLogText {
     const newTTS = { ...data.voiceMessageTTS, ...ttsConfig }
     await this.serverConfig.updateVoiceMessageTTS(guild, newTTS)
     return newTTS
+  }
+
+  public async setVoiceFallback(guild: GuildKey, fallbackConfig: Partial<IVoiceFallbackTTS>): Promise<IVoiceFallbackTTS> {
+    const data = await this.serverConfig.getOrCreate(guild)
+    const next = { ...data.voiceFallback, ...fallbackConfig }
+    await this.serverConfig.updateVoiceFallback(guild, next)
+    return next
   }
 
   public async setLang(guild: GuildKey, lang: string): Promise<VoiceLogSetStatus> {

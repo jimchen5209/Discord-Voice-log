@@ -1,10 +1,10 @@
-import { Client, type Member, type VoiceChannel } from '@projectdysnomia/dysnomia'
+import { Client, Member, VoiceChannel } from '@projectdysnomia/dysnomia'
 import type { ILogObj, Logger } from 'tslog'
 import type { Config } from '../Config'
 import type { CommandRequest } from '../Platform/Command'
 import type { PlatformRuntime } from '../Platform/Runtime'
 import type { PlatformScope } from '../Platform/Scope'
-import type { MessageView, VoicePresenceChange } from '../Platform/Views'
+import type { MessageView, VoicePresenceChange, VoiceStreamChange } from '../Platform/Views'
 import type { Lang } from '../Shared/Lang'
 import { Command } from './Command'
 import { DISCORD_SCOPE, toChannelView, toMemberView, toMessageView } from './Mapping'
@@ -102,6 +102,34 @@ export class Discord implements PlatformRuntime {
     this._client.on('voiceChannelJoin', (member: Member, newChannel: VoiceChannel) => handler(presence(member, undefined, newChannel)))
     this._client.on('voiceChannelLeave', (member: Member, oldChannel: VoiceChannel) => handler(presence(member, oldChannel, undefined)))
     this._client.on('voiceChannelSwitch', (member: Member, newChannel: VoiceChannel, oldChannel: VoiceChannel) => handler(presence(member, oldChannel, newChannel)))
+  }
+
+  public onVoiceStream(handler: (change: VoiceStreamChange) => void) {
+    // Dysnomia emits voiceChannelSwitch synchronously before voiceStateUpdate for the same packet;
+    // suppress stream-end when a user stops streaming by switching channels
+    const switchedInTick = new Set<string>()
+    this._client.on('voiceChannelSwitch', (member: Member) => {
+      const key = `${member.guild.id}:${member.id}`
+      switchedInTick.add(key)
+      queueMicrotask(() => switchedInTick.delete(key))
+    })
+    this._client.on('voiceStateUpdate', (member, oldState) => {
+      if (!oldState || !(member instanceof Member)) return
+      const streaming = member.voiceState.selfStream
+      if (oldState.selfStream === streaming) return
+      const channelId = member.voiceState.channelID
+      // Leave while streaming: voiceChannelLeave already fired and channelID is now null
+      if (!channelId) return
+      if (!streaming && switchedInTick.has(`${member.guild.id}:${member.id}`)) return
+      const channel = member.guild.channels.get(channelId)
+      if (!(channel instanceof VoiceChannel)) return
+      handler({
+        member: toMemberView(member),
+        guildName: member.guild.name,
+        channel: toChannelView(channel),
+        streaming
+      })
+    })
   }
 
   public onCommand(handler: (request: CommandRequest) => Promise<void>) {

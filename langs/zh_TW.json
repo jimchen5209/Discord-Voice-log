@@ -2,6 +2,8 @@
   "voice_log": {
     "joined": "加入了%s",
     "left": "離開了%s",
+    "stream_started": "在 %s 開始了直播",
+    "stream_ended": "結束了在 %s 的直播",
     "connection_mobile": "手機",
     "connection_desktop": "電腦"
   },
@@ -29,7 +31,11 @@
     "tts_voice_lang": "TTS 語音語言",
     "tts_voice_name": "TTS 語音名稱",
     "tts_yes": "是",
-    "tts_no": "否"
+    "tts_no": "否",
+    "fallback_success": "語音事件 TTS 備援設定已更新",
+    "fallback_current": "語音事件 TTS 備援設定",
+    "fallback_reset": "語音事件 TTS 備援設定已重設為預設值",
+    "fallback_default": "%s（預設）"
   },
   "voice_tts": {
     "text_message": "%0s 說： %1s",
@@ -50,6 +56,8 @@
     "message_role_mention": "@[身分組 %s]",
     "message_role_mention_unknown": "@[不明身分組]",
     "message_link": "[連結 %s]",
-    "stream_request": "%0s，請直播 %1s。"
+    "stream_request": "%0s，請直播 %1s。",
+    "stream_started": "%0s 開始了直播。",
+    "stream_ended": "%0s 結束了直播。"
   }
 }
