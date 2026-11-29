@@ -1,10 +1,10 @@
 import { vsprintf } from 'sprintf-js'
 import type { IVoiceFallbackTTS } from '../../Db/ServerConfig'
-import { type CommandRequest, TTS_OPTION, TTS_OPTION_NAMES } from '../../Platform/Command'
+import type { CommandRequest } from '../../Platform/Command'
 import { genErrorMessage, genTTSSuccessMessage } from '../Embeds'
 import { beginCommand, type CommandDeps, requireVoice } from './Guard'
+import { parseTtsOptions } from './SetTts'
 
-const ERR_MISSING_LANG = 'Language not exist.'
 export const DEFAULT_FALLBACK_MESSAGE_LANG = 'en_US'
 
 function displayFallbackConfig(deps: CommandDeps, config: IVoiceFallbackTTS, lang: string): IVoiceFallbackTTS {
@@ -34,37 +34,8 @@ export async function commandSetVoiceFallback(deps: CommandDeps, request: Comman
     return
   }
 
-  if (Object.keys(options).some((key) => !TTS_OPTION_NAMES.includes(key))) {
-    await request.reply.send([genErrorMessage('Unknown option. Restart Discord to load the latest /voice fallback command.')], { private: true })
-    return
-  }
-
-  const fallbackConfig: Partial<IVoiceFallbackTTS> = {}
-  const enabled = options[TTS_OPTION.enabled]
-  const provider = options[TTS_OPTION.provider]
-  const messageLang = options[TTS_OPTION.messageLang]
-  const voiceLang = options[TTS_OPTION.voiceLang]
-  const voiceName = options[TTS_OPTION.voiceName]
-  if (typeof enabled === 'boolean') fallbackConfig.enabled = enabled
-  if (typeof provider === 'string') {
-    const reason = deps.audio.unavailableReason(provider)
-    if (reason) {
-      // The reason can name config keys, so it only goes to the log
-      deps.logger.warn(`Guild ${request.guild.guildId} cannot use fallback TTS provider "${provider}": ${reason}`)
-      await request.reply.send([genErrorMessage('This voice is currently unavailable.')], { private: true })
-      return
-    }
-    fallbackConfig.provider = provider
-  }
-  if (typeof messageLang === 'string') {
-    if (!deps.lang.isExist(messageLang)) {
-      await request.reply.send([genErrorMessage(ERR_MISSING_LANG)], { private: true })
-      return
-    }
-    fallbackConfig.messageLang = messageLang
-  }
-  if (typeof voiceLang === 'string') fallbackConfig.voiceLang = voiceLang
-  if (typeof voiceName === 'string') fallbackConfig.voiceName = voiceName
+  const fallbackConfig = await parseTtsOptions(deps, request, options, '/voice fallback')
+  if (!fallbackConfig) return
 
   try {
     const updated = await deps.voiceLog.text.setVoiceFallback(request.guild, fallbackConfig)
