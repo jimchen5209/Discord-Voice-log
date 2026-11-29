@@ -120,6 +120,9 @@ export class LiveKitSession extends EventEmitter {
   private track = new MediaStreamTrack({ kind: 'audio' })
   private trackSid: string | undefined
   private identity: string | undefined
+  // The server removed the track (microphone permission revoked: a Fluxer server mute); a new one is published once allowed
+  private unpublished = false
+  private offerId = 0
   private pingTimer: NodeJS.Timeout | undefined
   private listenerTimer: NodeJS.Timeout | undefined
   private waiters = new Map<SignalCase, { filter(value: unknown): boolean; resolve(value: unknown): void }>()
@@ -156,25 +159,11 @@ export class LiveKitSession extends EventEmitter {
     this.sub = this.createPeer({ iceServers, codecs }, SignalTarget.SUBSCRIBER)
     this.pingTimer = setInterval(() => this.send({ case: 'pingReq', value: new Ping({ timestamp: BigInt(Date.now()) }) }), (join.pingInterval || 5) * 1000)
 
-    // One track for the whole session: listeners stay subscribed between announcements
-    this.pub.addTrack(this.track, new MediaStream([this.track]))
     this.data = this.pub.createDataChannel('_reliable')
     this.data.onopen = () => this.advertiseCodecs()
-    const cid = this.track.id
-    const published = this.wait('trackPublished', (value) => value.cid === cid)
-    this.send({
-      case: 'addTrack',
-      value: new AddTrackRequest({ cid, name: 'voicelog', type: TrackType.AUDIO, source: TrackSource.MICROPHONE, stereo: true, disableDtx: true, disableRed: true })
-    })
-    const { track } = await published
-    this.trackSid = track?.sid
-    this.wait('trackSubscribed', (value) => value.trackSid === track?.sid)
-      .then(() => this.markHeard())
-      .catch(() => undefined)
-
     const pub = this.pub
-    await pub.setLocalDescription(await pub.createOffer())
-    this.send({ case: 'offer', value: new SessionDescription({ type: 'offer', sdp: pub.localDescription?.sdp ?? '', id: 1 }) })
+    // One track for the whole session: listeners stay subscribed between announcements
+    await this.publishTrack(pub)
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('LiveKit: publisher did not connect')), STEP_TIMEOUT_MS)
       const { unSubscribe } = pub.connectionStateChange.subscribe((state) => {
@@ -189,6 +178,44 @@ export class LiveKitSession extends EventEmitter {
       })
     })
     this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
+  }
+
+  // Adds this.track to the publisher and sends the offer for it
+  private async publishTrack(pub: RTCPeerConnection) {
+    pub.addTrack(this.track, new MediaStream([this.track]))
+    const cid = this.track.id
+    const published = this.wait('trackPublished', (value) => value.cid === cid)
+    this.send({
+      case: 'addTrack',
+      value: new AddTrackRequest({ cid, name: 'voicelog', type: TrackType.AUDIO, source: TrackSource.MICROPHONE, stereo: true, disableDtx: true, disableRed: true })
+    })
+    const { track } = await published
+    this.trackSid = track?.sid
+    this.wait('trackSubscribed', (value) => value.trackSid === track?.sid)
+      .then(() => this.markHeard())
+      .catch(() => undefined)
+
+    await pub.setLocalDescription(await pub.createOffer())
+    this.send({ case: 'offer', value: new SessionDescription({ type: 'offer', sdp: pub.localDescription?.sdp ?? '', id: ++this.offerId }) })
+  }
+
+  // The removed track's transceiver cannot carry a new track (the server already saw its media), so a new one is added
+  private async republish() {
+    const pub = this.pub
+    if (!pub) return
+    this.unpublished = false
+    try {
+      const sender = pub.getSenders().find((s) => s.track === this.track)
+      if (sender) pub.removeTrack(sender)
+      this.track = new MediaStreamTrack({ kind: 'audio' })
+      await this.publishTrack(pub)
+    } catch (error) {
+      this.unpublished = true // retried on the next participant update
+      throw error
+    }
+    clearTimeout(this.listenerTimer)
+    this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
+    this.logger.info('Microphone allowed again, track republished')
   }
 
   public write(packet: RtpPacket) {
@@ -290,8 +317,18 @@ export class LiveKitSession extends EventEmitter {
           this.logger.info('Server mute lifted, unmuting the track')
           this.send({ case: 'mute', value: new MuteTrackRequest({ sid: this.trackSid, muted: false }) })
         }
+        // An empty source list allows every source
+        const sources = self?.permission?.canPublishSources
+        if (this.unpublished && self?.permission?.canPublish && (!sources?.length || sources.includes(TrackSource.MICROPHONE))) await this.republish()
         break
       }
+      case 'trackUnpublished':
+        if (message.value.trackSid !== this.trackSid) break
+        this.logger.info('The voice server removed the track (microphone permission revoked)')
+        this.trackSid = undefined
+        this.heard = false
+        this.unpublished = true
+        break
       case 'refreshToken':
         this.token = message.value
         this.emit('token', message.value)
