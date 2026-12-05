@@ -302,15 +302,21 @@ export class LiveKitSession extends EventEmitter {
 
   private wait<K extends SignalCase>(kind: K, filter: (value: SignalValue<K>) => boolean = () => true): Promise<SignalValue<K>> {
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`LiveKit: timed out waiting for ${kind}`)), STEP_TIMEOUT_MS)
-      this.once('lost', () => {
+      // Removed however the wait ends, so republishing does not pile up 'lost' listeners
+      const onLost = () => {
         clearTimeout(timer)
         reject(ERR_SESSION_LOST)
-      })
+      }
+      const timer = setTimeout(() => {
+        this.off('lost', onLost)
+        reject(new Error(`LiveKit: timed out waiting for ${kind}`))
+      }, STEP_TIMEOUT_MS)
+      this.once('lost', onLost)
       this.waiters.set(kind, {
         filter: (value) => filter(value as SignalValue<K>),
         resolve: (value) => {
           clearTimeout(timer)
+          this.off('lost', onLost)
           resolve(value)
         }
       })
