@@ -161,6 +161,8 @@ export class LiveKitSession extends EventEmitter {
   private pingTimer: NodeJS.Timeout | undefined
   private listenerTimer: NodeJS.Timeout | undefined
   private waiters = new Map<SignalCase, { filter(value: unknown): boolean; resolve(value: unknown): void }>()
+  // Signals handled one after another, see open()
+  private signals: Promise<void> = Promise.resolve()
   private endpoint: string
   private token: string
   private logger: Logger<ILogObj>
@@ -178,7 +180,15 @@ export class LiveKitSession extends EventEmitter {
     const ws = new WebSocket(signalUrl(this.endpoint, this.token))
     this.ws = ws
     ws.on('message', (data: Buffer) => {
-      this.onSignal(SignalResponse.fromBinary(data)).catch((error) => this.logger.error('LiveKit signal failed:', error))
+      const response = SignalResponse.fromBinary(data)
+      // Waiters at once: a signal being handled may wait for a later one (republish waits for trackPublished)
+      this.resolveWaiter(response)
+      // The rest in order, so a trickle never reaches a peer before the description it belongs to
+      this.signals = this.signals
+        .then(() => this.onSignal(response))
+        .catch((error) => {
+          this.logger.error('LiveKit signal failed:', error)
+        })
     })
     ws.on('close', (code, reason) => this.markLost(false, `signal socket closed (${code} ${reason.toString()})`))
     ws.on('error', (error) => this.logger.warn(`LiveKit signal socket error: ${error.message}`))
@@ -323,14 +333,16 @@ export class LiveKitSession extends EventEmitter {
     }) as Promise<SignalValue<K>>
   }
 
-  private async onSignal({ message }: SignalResponse) {
+  private resolveWaiter({ message }: SignalResponse) {
     if (!message.case) return
     const waiter = this.waiters.get(message.case)
     if (waiter?.filter(message.value)) {
       this.waiters.delete(message.case)
       waiter.resolve(message.value)
     }
+  }
 
+  private async onSignal({ message }: SignalResponse) {
     switch (message.case) {
       // The server opens the subscriber session; nothing is subscribed, but it must be answered
       case 'offer': {
