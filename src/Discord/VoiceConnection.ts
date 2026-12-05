@@ -1,5 +1,5 @@
 import type { Client, VoiceChannel, VoiceConnection } from '@projectdysnomia/dysnomia'
-import { waitUntil } from 'async-wait-until'
+import { DEFAULT_TIMEOUT_IN_MS, waitUntil } from 'async-wait-until'
 import type { ILogObj, Logger } from 'tslog'
 import type { AudioAsset } from '../Audio/AudioAsset'
 import { DEFAULT_PLAYBACK_TIMEOUT_MS, PlaybackQueue } from '../Audio/PlaybackQueue'
@@ -9,6 +9,7 @@ import type { Discord } from './Discord'
 
 export class DiscordVoicePlayback implements VoicePlayback {
   public readonly multiChannel = false
+  public readonly joinTimeoutMs = DEFAULT_TIMEOUT_IN_MS
   private discord: Discord
 
   constructor(discord: Discord) {

@@ -94,9 +94,12 @@ export class VoiceLogVoice {
     const entry = this.entry(guild)
     entry.voices.add(voice)
     try {
-      await waitUntil(() => voice.isReady() || !entry.voices.has(voice))
+      await waitUntil(() => voice.isReady() || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs })
     } catch (error) {
       this.logger.error('Voice timed out:', error)
+      // Never leave a session connecting in the background
+      voice.destroy()
+      entry.voices.delete(voice)
       return
     }
     // Destroyed while connecting

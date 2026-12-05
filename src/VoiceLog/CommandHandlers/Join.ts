@@ -1,4 +1,3 @@
-import waitUntil from 'async-wait-until'
 import type { CommandRequest } from '../../Platform/Command'
 import { genErrorMessage, genNotChangedMessage, genSuccessMessage } from '../Embeds'
 import { beginCommand, type CommandDeps, requireVoice } from './Guard'
@@ -24,9 +23,7 @@ export async function commandJoin(deps: CommandDeps, request: CommandRequest) {
     return
   }
   const voices = await Promise.all(targets.map((channelId) => deps.voiceLog.voice.join(guild, channelId, true, true)))
-  // Success when any channel joined; the others are logged
-  const results = await Promise.allSettled(voices.map((voice) => waitUntil(() => voice?.isReady())))
-  for (const result of results) if (result.status === 'rejected') deps.logger.error('Voice timed out', result.reason)
-  if (results.some((result) => result.status === 'fulfilled')) await request.reply.send([genSuccessMessage(lang.join_success)])
+  // Success when any channel joined; join() logs the others
+  if (voices.some((voice) => voice !== undefined)) await request.reply.send([genSuccessMessage(lang.join_success)])
   else await request.reply.send([genErrorMessage(lang.error)], { private: true })
 }
