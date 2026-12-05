@@ -82,6 +82,7 @@ export class DiscordVoice implements VoiceSession {
   }
 
   public switchChannel(channel: string) {
+    if (this.destroyed) return
     this.teardown()
 
     this._channelId = channel
@@ -177,6 +178,8 @@ export class DiscordVoice implements VoiceSession {
     })
     connection.once('disconnect', (err) => {
       this.logger.error(err?.message, err)
+      // Reconnecting: not ended, so sessionsOf keeps the session; connect() sets it back to false
+      this._init = true
       connection.stopPlaying()
       this.client.leaveVoiceChannel(channelID)
       this.logger.warn('Trying to reconnect in 5 seconds...')
