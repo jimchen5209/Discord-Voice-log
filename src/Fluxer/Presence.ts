@@ -81,15 +81,13 @@ export class VoicePresenceTracker {
   }
 
   // Undefined when the connection did not change channel: a duplicate, a stale update, a mute,
-  // or the end of a connection that was never seen
+  // or the end of a connection that was never seen; also for a guild without a snapshot
   public apply(update: VoiceStateUpdate, now = Date.now()): PresenceDelta | undefined {
     this.pruneEnded(now)
     const { guildId, userId, connectionId, channelId, version } = update
-    let connections = this.guilds.get(guildId)
-    if (!connections) {
-      connections = new Map()
-      this.guilds.set(guildId, connections)
-    }
+    // Unknown until its next snapshot (rebaseline): a change on top of a partial state would be reported wrong
+    const connections = this.guilds.get(guildId)
+    if (!connections) return
     const endedKey = `${guildId}:${connectionId}`
     const previous = connections.get(connectionId)
     if (version !== undefined) {
