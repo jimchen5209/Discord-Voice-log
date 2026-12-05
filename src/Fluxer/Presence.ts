@@ -94,6 +94,9 @@ export class VoicePresenceTracker {
       if (previous?.version !== undefined && version < previous.version) return
       const ended = previous ? undefined : this.ended.get(endedKey)
       if (ended && version <= ended.version) return
+    } else if (!previous && this.ended.has(endedKey)) {
+      // Without a version, a late update cannot be told from a new one: an ended connection stays ended (until ENDED_TTL_MS)
+      return
     }
 
     if (channelId === null) {
