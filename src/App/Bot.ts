@@ -3,6 +3,7 @@ import { scheduleJob } from 'node-schedule'
 import { createPrisma } from '../Db/Client'
 import { SQLiteCore } from '../Db/SQLiteCore'
 import { assertDiscordToken, Discord } from '../Discord/Discord'
+import { InstanceConfigError } from '../Fluxer/Discovery'
 import { Fluxer } from '../Fluxer/Fluxer'
 import type { PlatformRuntime } from '../Platform/Runtime'
 import { CacheRefresh } from '../VoiceLog/CacheRefresh'
@@ -56,10 +57,44 @@ export function startCacheJobs(app: App, cacheRefresh: CacheRefresh) {
   })
 }
 
-// A Fluxer instance that fails to start is logged and left offline; the other platforms keep running.
+// Backoff of a Fluxer instance that failed to start: from 30 s, doubled each time up to 15 min, without end
+const RETRY_FIRST_MS = 30 * 1000
+const RETRY_MAX_MS = 15 * 60 * 1000
+
+// A wrong token or instance address: trying again does not help
+function isConfigError(error: unknown) {
+  if (error instanceof InstanceConfigError) return true
+  const { statusCode, code } = (error ?? {}) as { statusCode?: unknown; code?: unknown }
+  return statusCode === 401 || statusCode === 403 || code === 'INVALID_TOKEN'
+}
+
+// A Fluxer instance that fails to start is tried again later (see RETRY_FIRST_MS), or, on a config error, logged and
+// left offline; the other platforms keep running. Its VoiceLog is already set up and starts on its ready.
 // Discord failing to start rejects, as before Fluxer existed, so the process exits and is restarted.
-// Returns the services that are running.
+// Returns the services that are running, and stopRetries to call on shutdown.
 export async function startServices(app: App, services: PlatformService[]) {
+  const retries = new Set<NodeJS.Timeout>()
+  let stopped = false
+  // A Fluxer runtime cleans up after itself when start() rejects, so start() can be called again
+  const failed = (service: PlatformService, error: unknown, delay: number) => {
+    if (stopped) return
+    const name = `Fluxer instance "${service.runtime.scope.instanceId}"`
+    if (isConfigError(error)) {
+      app.mainLogger.error(`${name} failed to start and stays offline; check its config:`, error)
+      return
+    }
+    app.mainLogger.error(`${name} failed to start, trying again in ${delay / 1000} s:`, error)
+    const timer = setTimeout(() => {
+      retries.delete(timer)
+      if (stopped) return
+      service.runtime.start().then(
+        () => app.mainLogger.info(`${name} started`),
+        (retryError) => failed(service, retryError, Math.min(delay * 2, RETRY_MAX_MS))
+      )
+    }, delay)
+    retries.add(timer)
+  }
+
   const results = await Promise.allSettled(services.map(({ runtime }) => runtime.start()))
   const running: PlatformService[] = []
   results.forEach((result, index) => {
@@ -68,10 +103,13 @@ export async function startServices(app: App, services: PlatformService[]) {
       running.push(service)
       return
     }
-    const { platform, instanceId } = service.runtime.scope
-    if (platform === 'discord') throw result.reason
-    // A Fluxer runtime cleans up after itself when start() rejects
-    app.mainLogger.error(`Fluxer instance "${instanceId}" failed to start and stays offline:`, result.reason)
+    if (service.runtime.scope.platform === 'discord') throw result.reason
+    failed(service, result.reason, RETRY_FIRST_MS)
   })
-  return running
+  const stopRetries = () => {
+    stopped = true
+    for (const timer of retries) clearTimeout(timer)
+    retries.clear()
+  }
+  return { running, stopRetries }
 }

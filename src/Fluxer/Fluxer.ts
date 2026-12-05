@@ -6,7 +6,7 @@ import type { PlatformRuntime } from '../Platform/Runtime'
 import type { GuildKey, PlatformScope } from '../Platform/Scope'
 import type { ConnectionView, MemberView, MessageView, VoicePresenceChange } from '../Platform/Views'
 import type { Lang } from '../Shared/Lang'
-import { discoverInstance, isTrustedEndpoint } from './Discovery'
+import { discoverInstance, InstanceConfigError, isTrustedEndpoint } from './Discovery'
 import { fluxerGuild, toChannelView, toFluxerEmbed, toMemberView, toMessageView } from './Mapping'
 import { genHelpEmbed, isCommand, parseCommand } from './MentionCommand'
 import { type PresenceDelta, VoicePresenceTracker, type VoiceStateUpdate } from './Presence'
@@ -88,7 +88,7 @@ function guardGateway(client: Client, origin: string) {
     if (route.split('?')[0] === Routes.gatewayBot()) {
       const url = (result as { url?: unknown } | null)?.url
       if (typeof url !== 'string' || !isTrustedEndpoint(url, origin, 'wss:')) {
-        throw Object.assign(new Error(`Gateway ${JSON.stringify(url)} must be a wss:// URL on ${new URL(origin).hostname} or a subdomain`), {
+        throw Object.assign(new InstanceConfigError(`Gateway ${JSON.stringify(url)} must be a wss:// URL on ${new URL(origin).hostname} or a subdomain`), {
           isRetryable: false
         })
       }
