@@ -19,6 +19,8 @@ import { isTlsEndpoint, LiveKitSession } from './LiveKitSession'
 import { OggOpusDemuxer, opusSamples } from './OggOpus'
 
 const JOIN_TIMEOUT_MS = 20 * 1000
+// How long an ack of a join given up is still waited for
+const ABANDONED_TTL_MS = 60 * 1000
 // Backoff 1s to 30s, about a minute in total
 const RECONNECT_ATTEMPTS = 6
 // 20 ms of Opus (CELT) silence
@@ -60,21 +62,39 @@ export class FluxerVoiceManager {
   private client: Client
   private options: VoiceManagerOptions
   private sessions = new Set<FluxerVoice>()
+  // mutationId -> joins given up before their ack, kept ABANDONED_TTL_MS: the connection they still get is left
+  private abandoned = new Map<string, { guildId: string; at: number }>()
   private unsubscribe: (() => void)[] = []
 
   constructor(client: Client, options: VoiceManagerOptions) {
     this.client = client
     this.options = options
     this.listen(Events.VoiceStateAck, (ack) => {
+      if (!ack.mutation_id) return
       for (const session of this.sessions.values()) {
-        if (ack.mutation_id && session.mutationId === ack.mutation_id) session.onAck(ack.connection_id ?? undefined, ack.status, ack.error_code, ack.error_message)
+        if (session.mutationId === ack.mutation_id) session.onAck(ack.connection_id ?? undefined, ack.status, ack.error_code, ack.error_message)
       }
+      this.pruneAbandoned()
+      const abandoned = this.abandoned.get(ack.mutation_id)
+      if (!abandoned) return
+      this.abandoned.delete(ack.mutation_id)
+      if (ack.connection_id) this.sendLeave(abandoned.guildId, ack.connection_id)
     })
     this.listen(Events.VoiceServerUpdate, (data) => {
       if (!data.guild_id) return
       const session = this.sessionOfGrant(data.guild_id, data.connection_id ?? undefined, data.channel_id ?? undefined)
-      // Another connection of the bot, e.g. one left over from before a restart
-      if (session) session.onServer(data)
+      if (session) {
+        session.onServer(data)
+        return
+      }
+      // A connection of the bot no session owns, e.g. of a join given up before its ack had a connection id. Kept while a
+      // join of the guild still waits for its grant: the grant may be that join's.
+      const guildId = data.guild_id
+      const inGuild = [...this.sessions].filter((other) => other.guild.guildId === guildId)
+      const connectionId = data.connection_id
+      if (connectionId && !inGuild.some((other) => other.connectionId === connectionId || (other.mutationId !== undefined && !other.connectionId))) {
+        this.sendLeave(guildId, connectionId)
+      }
     })
     this.listen(Events.VoiceStateUpdate, (state) => {
       if (!state.guild_id || state.user_id !== client.user?.id || state.channel_id !== null || !state.connection_id) return
@@ -116,6 +136,17 @@ export class FluxerVoiceManager {
 
   public release(session: FluxerVoice) {
     this.sessions.delete(session)
+  }
+
+  // A join given up before its ack said which connection it got
+  public abandon(guildId: string, mutationId: string) {
+    this.pruneAbandoned()
+    this.abandoned.set(mutationId, { guildId, at: Date.now() })
+  }
+
+  private pruneAbandoned() {
+    const now = Date.now()
+    for (const [mutationId, { at }] of this.abandoned) if (now - at > ABANDONED_TTL_MS) this.abandoned.delete(mutationId)
   }
 
   public sendJoin(guildId: string, channelId: string, mutationId: string) {
@@ -348,6 +379,8 @@ export class FluxerVoice implements VoiceSession {
   private leaveConnection() {
     this.generation++
     clearTimeout(this.joinTimer)
+    // No connection id to leave yet: the manager leaves the one the ack still brings
+    if (this.mutationId && !this.connectionId) this.manager.abandon(this.guild.guildId, this.mutationId)
     this.mutationId = undefined
     this.reconnecting = false
     this.stopPlaying()
