@@ -33,7 +33,8 @@ async function main() {
   startCacheJobs(app, bot.cacheRefresh)
   const started = await startServices(app, bot.services)
   stopRetries = started.stopRetries
-  if (started.running.length === 0) {
+  // A Fluxer instance that will be tried again keeps the process up, even with nothing running yet
+  if (started.running.length === 0 && !started.retrying) {
     logger.fatal('No platform could start')
     process.exit(1)
   }

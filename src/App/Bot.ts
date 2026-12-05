@@ -71,7 +71,7 @@ function isConfigError(error: unknown) {
 // A Fluxer instance that fails to start is tried again later (see RETRY_FIRST_MS), or, on a config error, logged and
 // left offline; the other platforms keep running. Its VoiceLog is already set up and starts on its ready.
 // Discord failing to start rejects, as before Fluxer existed, so the process exits and is restarted.
-// Returns the services that are running, and stopRetries to call on shutdown.
+// Returns the services that are running, whether any instance will be tried again, and stopRetries to call on shutdown.
 export async function startServices(app: App, services: PlatformService[]) {
   const retries = new Set<NodeJS.Timeout>()
   let stopped = false
@@ -111,5 +111,5 @@ export async function startServices(app: App, services: PlatformService[]) {
     for (const timer of retries) clearTimeout(timer)
     retries.clear()
   }
-  return { running, stopRetries }
+  return { running, retrying: retries.size > 0, stopRetries }
 }
