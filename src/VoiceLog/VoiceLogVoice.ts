@@ -80,33 +80,30 @@ export class VoiceLogVoice {
     const playback = this.playback
     if (!playback) return
     const sessions = this.sessionsOf(guild)
-    const current = playback.multiChannel ? sessions.find((voice) => voice.channelId === channelId) : sessions[0]
-    if (current) {
-      if (current.channelId !== channelId) {
-        current.switchChannel(channelId)
-        if (updateDatabase) await this.saveJoined(guild, channelId)
-        if (playJoin) this.audio.announceMoved(current.playback)
-      }
-      return current
-    }
-
-    const voice = playback.connect(guild, channelId)
     const entry = this.entry(guild)
+    const current = playback.multiChannel ? sessions.find((voice) => voice.channelId === channelId) : sessions[0]
+    const moved = current !== undefined && current.channelId !== channelId
+    if (moved) current.switchChannel(channelId)
+    const voice = current ?? playback.connect(guild, channelId)
     entry.voices.add(voice)
-    try {
-      await waitUntil(() => voice.isReady() || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs })
-    } catch (error) {
-      this.logger.error('Voice timed out:', error)
+
+    // A new session no longer init but not ready has ended; a moved one is not init while it reconnects
+    await waitUntil(() => voice.isReady() || (!current && !voice.init) || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs }).catch(() => undefined)
+    // Destroyed while connecting
+    if (!entry.voices.has(voice)) return
+    if (!voice.isReady()) {
+      this.logger.error(`Voice did not connect to ${channelId}`)
       // Never leave a session connecting in the background
       voice.destroy()
       entry.voices.delete(voice)
       return
     }
-    // Destroyed while connecting
-    if (!entry.voices.has(voice)) return
+    if (current && !moved) return voice
     if (updateDatabase) await this.saveJoined(guild, channelId)
-    if (playJoin) this.audio.announceReady(voice.playback)
-
+    if (playJoin) {
+      if (moved) this.audio.announceMoved(voice.playback)
+      else this.audio.announceReady(voice.playback)
+    }
     return voice
   }
 
