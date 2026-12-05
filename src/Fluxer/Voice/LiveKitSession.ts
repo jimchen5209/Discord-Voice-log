@@ -3,6 +3,7 @@
 // as they are, without decoding or re-encoding. Playback only: nothing is subscribed to.
 
 import { EventEmitter } from 'node:events'
+import { BlockList, isIP } from 'node:net'
 import {
   AddTrackRequest,
   DataPacket,
@@ -85,6 +86,40 @@ export function isTlsEndpoint(endpoint: string) {
   } catch {
     return false
   }
+}
+
+// Loopback, private, link-local and unspecified addresses: an instance must not point the bot's host at its own network
+const PRIVATE_ADDRESSES = new BlockList()
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16]
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4')
+}
+for (const [network, prefix] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10]
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6')
+}
+
+// Only an IP written in the endpoint: a host name is not resolved, as a check before connecting would not stop DNS
+// rebinding anyway
+export function isPrivateEndpoint(endpoint: string) {
+  let host: string
+  try {
+    host = parseEndpoint(endpoint).hostname.replace(/^\[(.*)\]$/, '$1')
+  } catch {
+    return false
+  }
+  const family = isIP(host)
+  return family !== 0 && PRIVATE_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6')
 }
 
 export function signalUrl(endpoint: string, token: string) {

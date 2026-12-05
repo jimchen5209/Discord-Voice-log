@@ -15,7 +15,7 @@ import type { AudioAsset } from '../../Audio/AudioAsset'
 import { PlaybackQueue } from '../../Audio/PlaybackQueue'
 import type { GuildKey } from '../../Platform/Scope'
 import type { VoiceSession } from '../../Platform/VoicePlayback'
-import { isTlsEndpoint, LiveKitSession } from './LiveKitSession'
+import { isPrivateEndpoint, isTlsEndpoint, LiveKitSession } from './LiveKitSession'
 import { OggOpusDemuxer, opusSamples } from './OggOpus'
 
 const JOIN_TIMEOUT_MS = 20 * 1000
@@ -277,6 +277,10 @@ export class FluxerVoice implements VoiceSession {
     // Any host: a self-hosted instance may use a voice server elsewhere. It only gets this connection's grant.
     if (!isTlsEndpoint(data.endpoint)) {
       this.close(`voice server ${JSON.stringify(data.endpoint)} must be a wss:// or https:// URL`)
+      return
+    }
+    if (isPrivateEndpoint(data.endpoint)) {
+      this.close(`voice server ${JSON.stringify(data.endpoint)} is a loopback or private address`)
       return
     }
     // Not supported yet: in a channel with encrypted media, the bot may not be heard
