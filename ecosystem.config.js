@@ -23,7 +23,8 @@ module.exports = {
             ref: 'origin/main',
             repo: 'https://github.com/jimchen5209/Discord-Voice-log.git',
             path: '/var/www/production',
-            'post-deploy': 'pnpm install && pnpm db:generate && pnpm build:prod && pnpm migrate && pm2 reload ecosystem.config.js --env production'
+            // Stops the bot before migrating (some data versions need it stopped); `|| true` for the first deploy, when there is nothing to stop. A failed migration leaves it stopped
+            'post-deploy': 'pnpm install && pnpm db:generate && pnpm build:prod && (pm2 stop ecosystem.config.js --env production || true) && pnpm migrate && pm2 startOrReload ecosystem.config.js --env production'
         }
     }
 };
