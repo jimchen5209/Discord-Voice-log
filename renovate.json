@@ -50,6 +50,10 @@
         "patch"
       ],
       "matchCurrentVersion": "!/^0/",
+      "matchPackageNames": [
+        "!@fluxerjs/**",
+        "!@livekit/protocol"
+      ],
       "automerge": false,
       "addLabels": [
         "status:ready-to-merge"
