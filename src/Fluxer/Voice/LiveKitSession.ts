@@ -109,15 +109,19 @@ for (const [network, prefix] of [
   PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6')
 }
 
-// Only an IP written in the endpoint: a host name is not resolved, as a check before connecting would not stop DNS
-// rebinding anyway
+// An IP written in the endpoint, or localhost (always loopback, RFC 6761). Other host names are not resolved, as a check
+// before connecting would not stop DNS rebinding anyway
 export function isPrivateEndpoint(endpoint: string) {
   let host: string
   try {
-    host = parseEndpoint(endpoint).hostname.replace(/^\[(.*)\]$/, '$1')
+    // Without IPv6 brackets, nor the trailing dot of a fully qualified name (localhost., 127.0.0.1.)
+    host = parseEndpoint(endpoint)
+      .hostname.replace(/^\[(.*)\]$/, '$1')
+      .replace(/\.$/, '')
   } catch {
     return false
   }
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
   const family = isIP(host)
   return family !== 0 && PRIVATE_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6')
 }
