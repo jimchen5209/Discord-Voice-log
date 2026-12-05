@@ -219,6 +219,7 @@ export class Fluxer implements PlatformRuntime {
     // A Guild Create or Guild Sync with voice states sends this first; Guild Create then sends GuildAvailable or GuildCreate
     // in the same handler. One without voice states sends only the latter, which then means nobody is in voice.
     client.on(Events.VoiceStatesSync, ({ guildId, voiceStates }) => {
+      this.dropPendingLeaves(guildId)
       this.tracker.rebaseline(
         guildId,
         voiceStates.flatMap((state) => toUpdate(guildId, state) ?? [])
@@ -229,13 +230,19 @@ export class Fluxer implements PlatformRuntime {
       })
     })
     const snapshot = (guild: Guild) => {
-      if (this.syncedGuildId !== guild.id) this.tracker.rebaseline(guild.id, [])
+      if (this.syncedGuildId === guild.id) return
+      this.dropPendingLeaves(guild.id)
+      this.tracker.rebaseline(guild.id, [])
     }
     client.on(Events.GuildAvailable, snapshot)
     client.on(Events.GuildCreate, snapshot)
     // Unknown until the next Guild Create: no change is reported for a guild the bot cannot see
-    client.on(Events.GuildUnavailable, (guild) => this.tracker.forget(guild.id))
-    client.on(Events.GuildDelete, (guild) => this.tracker.forget(guild.id))
+    const forget = (guild: Guild) => {
+      this.dropPendingLeaves(guild.id)
+      this.tracker.forget(guild.id)
+    }
+    client.on(Events.GuildUnavailable, forget)
+    client.on(Events.GuildDelete, forget)
 
     client.on(Events.VoiceStateUpdate, (state) => this.onVoiceState(client, state))
     client.on(Events.MessageCreate, (message) => this.onMessageCreate(client, message))
@@ -292,6 +299,15 @@ export class Fluxer implements PlatformRuntime {
       return
     }
     this.queuePresence(client, change)
+  }
+
+  // A snapshot replaces what was known of the guild: a leave held from before would report a user who may be back in voice
+  private dropPendingLeaves(guildId: string) {
+    for (const [key, pending] of this.pendingLeaves) {
+      if (pending.change.delta.guildId !== guildId) continue
+      clearTimeout(pending.timer)
+      this.pendingLeaves.delete(key)
+    }
   }
 
   private channelLabel(client: Client, guildId: string, channelId: string | undefined) {
