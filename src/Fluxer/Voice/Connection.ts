@@ -219,6 +219,7 @@ export class FluxerVoice implements VoiceSession {
     this.playback.clear()
     this.leaveConnection()
     this._channelId = channelId
+    this._init = true
     this.logger.settings.prefix = [`[${channelId}]`]
     this.join()
   }

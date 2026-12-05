@@ -87,8 +87,8 @@ export class VoiceLogVoice {
     const voice = current ?? playback.connect(guild, channelId)
     entry.voices.add(voice)
 
-    // A new session no longer init but not ready has ended; a moved one is not init while it reconnects
-    await waitUntil(() => voice.isReady() || (!current && !voice.init) || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs }).catch(() => undefined)
+    // Not init and not ready: the session has ended
+    await waitUntil(() => voice.isReady() || !voice.init || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs }).catch(() => undefined)
     // Destroyed while connecting
     if (!entry.voices.has(voice)) return
     if (!voice.isReady()) {

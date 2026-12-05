@@ -62,10 +62,8 @@ export class DiscordVoice implements VoiceSession {
     } else {
       this.joinVoiceChannel(channel).then((connection) => {
         this.voice = connection
-        if (connection) {
-          this._init = false
-          this.logger.info('Connected')
-        }
+        this._init = false
+        if (connection) this.logger.info('Connected')
       })
     }
   }
@@ -74,9 +72,11 @@ export class DiscordVoice implements VoiceSession {
     this.destroy()
 
     this._channelId = channel
+    this._init = true
 
     this.joinVoiceChannel(channel).then((connection) => {
       this.voice = connection
+      this._init = false
     })
   }
 

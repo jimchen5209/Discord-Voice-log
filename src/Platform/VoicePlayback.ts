@@ -4,7 +4,7 @@ import type { ChannelRef, GuildKey } from './Scope'
 export interface VoiceSession {
   readonly channelId: string
   readonly playback: PlaybackQueue
-  // True until the first connection attempt has connected
+  // True while connecting (at first, or after switchChannel); false once connected or failed
   readonly init: boolean
   isReady(): boolean
   switchChannel(channelId: string): void
