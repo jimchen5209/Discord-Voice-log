@@ -192,8 +192,8 @@ importers:
         specifier: 3.3.0
         version: 3.3.0
       '@livekit/protocol':
-        specifier: 1.53.0
-        version: 1.53.0
+        specifier: 1.55.0
+        version: 1.55.0
       '@prisma/adapter-better-sqlite3':
         specifier: ^7.10.0
         version: 7.10.1
@@ -552,8 +552,8 @@ packages:
   '@leichtgewicht/ip-codec@2.0.5':
     resolution: {integrity: sha512-Vo+PSpZG2/fmgmiNzYK9qWRh8h/CHrwD0mo1h1DzL4yzHNSfWYujGTYsWGreD000gcgmZ7K4Ys6Tx9TxtsKdDw==}
 
-  '@livekit/protocol@1.53.0':
-    resolution: {integrity: sha512-dM562Q7sEQbJ9ZghjIpcVuRxRApGNwJW/JfXRub+dJT8J1cC2Tep0SyYkDzOawix7+0x969fnjXt0qEZOxkjbQ==}
+  '@livekit/protocol@1.55.0':
+    resolution: {integrity: sha512-lgxQKHFBE5i0X2wUXFuEbDdorXqc3ihIKeTUpk7zudvwyW7fuAegSzRA8O1KS+wRuZYzMv8XZaXGXW7h8/zWIA==}
 
   '@napi-rs/wasm-runtime@1.1.4':
     resolution: {integrity: sha512-3NQNNgA1YSlJb/kMH1ildASP9HW7/7kYnRI2szWJaofaS1hWmbGI4H+d3+22aGzXXN9IJ+n+GiFVcGipJP18ow==}
@@ -2124,7 +2124,7 @@ snapshots:
 
   '@leichtgewicht/ip-codec@2.0.5': {}
 
-  '@livekit/protocol@1.53.0':
+  '@livekit/protocol@1.55.0':
     dependencies:
       '@bufbuild/protobuf': 1.10.1
 
