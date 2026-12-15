@@ -101,7 +101,6 @@ export class VoicePresenceTracker {
     // Unknown until its next snapshot (rebaseline): a change on top of a partial state would be reported wrong
     const connections = this.guilds.get(guildId)
     if (!connections) return
-    const nextStream = update.selfStream === true
     const endedKey = `${guildId}:${connectionId}`
     const previous = connections.get(connectionId)
     if (version !== undefined) {
@@ -112,6 +111,8 @@ export class VoicePresenceTracker {
       // Without a version, a late update cannot be told from a new one: an ended connection stays ended (until ENDED_TTL_MS)
       return
     }
+    // An update that omits selfStream keeps the connection's previous stream state
+    const nextStream = update.selfStream ?? previous?.selfStream ?? false
 
     if (channelId === null) {
       connections.delete(connectionId)

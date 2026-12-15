@@ -75,7 +75,7 @@ function toUpdate(guildId: string, state: WireVoiceState): VoiceStateUpdate | un
     userId: state.user_id,
     connectionId: state.connection_id,
     channelId: state.channel_id ?? null,
-    selfStream: state.self_stream === true,
+    selfStream: state.self_stream,
     version: state.version
   }
 }
