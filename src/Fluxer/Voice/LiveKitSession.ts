@@ -161,6 +161,7 @@ export class LiveKitSession extends EventEmitter {
   private identity: string | undefined
   // The server removed the track (microphone permission revoked: a Fluxer server mute); a new one is published once allowed
   private unpublished = false
+  private republishing = false
   private offerId = 0
   private pingTimer: NodeJS.Timeout | undefined
   private listenerTimer: NodeJS.Timeout | undefined
@@ -251,20 +252,24 @@ export class LiveKitSession extends EventEmitter {
   // The removed track's transceiver cannot carry a new track (the server already saw its media), so a new one is added
   private async republish() {
     const pub = this.pub
-    if (!pub) return
+    if (!pub || this.republishing) return
+    this.republishing = true
     this.unpublished = false
     try {
       const sender = pub.getSenders().find((s) => s.track === this.track)
       if (sender) pub.removeTrack(sender)
       this.track = new MediaStreamTrack({ kind: 'audio' })
       await this.publishTrack(pub)
+      if (this.lost) return
+      clearTimeout(this.listenerTimer)
+      this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
+      this.logger.info('Microphone allowed again, track republished')
     } catch (error) {
       this.unpublished = true // retried on the next participant update
       throw error
+    } finally {
+      this.republishing = false
     }
-    clearTimeout(this.listenerTimer)
-    this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
-    this.logger.info('Microphone allowed again, track republished')
   }
 
   public write(packet: RtpPacket) {
@@ -376,7 +381,12 @@ export class LiveKitSession extends EventEmitter {
         }
         // An empty source list allows every source
         const sources = self?.permission?.canPublishSources
-        if (this.unpublished && self?.permission?.canPublish && (!sources?.length || sources.includes(TrackSource.MICROPHONE))) await this.republish()
+        if (this.unpublished && !this.republishing && self?.permission?.canPublish && (!sources?.length || sources.includes(TrackSource.MICROPHONE))) {
+          // Run off the signal chain so waiting for trackPublished does not stall leave, refreshToken, or trickle
+          this.republish().catch((error) => {
+            if (!this.lost) this.logger.error('LiveKit republish failed:', error)
+          })
+        }
         break
       }
       case 'trackUnpublished':
