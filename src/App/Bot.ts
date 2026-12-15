@@ -88,7 +88,13 @@ export async function startServices(app: App, services: PlatformService[]) {
       retries.delete(timer)
       if (stopped) return
       service.runtime.start().then(
-        () => app.mainLogger.info(`${name} started`),
+        () => {
+          if (stopped) {
+            service.runtime.stop().catch((stopError) => app.mainLogger.error(`Failed to stop ${name} during shutdown:`, stopError))
+            return
+          }
+          app.mainLogger.info(`${name} started`)
+        },
         (retryError) => failed(service, retryError, Math.min(delay * 2, RETRY_MAX_MS))
       )
     }, delay)
