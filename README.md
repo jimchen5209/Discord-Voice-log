@@ -169,6 +169,6 @@ Example:
 }
 ```
 
-When a member has nothing set for an event and the server turned on `/voice fallback set enabled:true`, the bot speaks a default text (e.g. "Jim joined the channel.") with the server's fallback voice; fields left unset use `tts.systemVoice` from `config.json`.
+When a member has nothing set for an event and the server turned on `/voice fallback set enabled:true`, the bot speaks a default text (e.g. "Jim joined the channel.") with the server's fallback voice. Unset voice fields (`provider`, `voice_lang`, `voice_name`) fall back to `tts.systemVoice` from `config.json`, while `message_lang` intentionally defaults to `en_US` (independent of `/log language`) to match the default `en-US` system voice; set `message_lang` with `/voice fallback set` to change it, or run `/voice fallback reset` to clear overrides back to defaults.
 
 To add another TTS provider, see [docs/TTS_PROVIDERS.md](docs/TTS_PROVIDERS.md).
