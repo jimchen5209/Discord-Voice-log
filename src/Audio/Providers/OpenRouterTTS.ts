@@ -3,10 +3,14 @@ import type { ILogObj, Logger } from 'tslog'
 import { fetchWithRetry } from '../FetchWithRetry'
 import type { TTSProvider } from '../TTSProvider'
 
-// OpenRouter text to speech as 48kHz stereo pcm. pcm is requested first; a model that answers it with a 400
+// OpenRouter text to speech as 48kHz stereo pcm. pcm is requested first; a model that rejects the format (a 400 naming it)
 // is retried once as mp3 and, when that works, asked for mp3 directly until it rejects mp3 too.
 // The audio is decoded by its Content-Type (pcm with rate= and channels=, or mpeg) and resampled to 48kHz stereo.
 // lang goes to the xAI and ElevenLabs language options, and instructions come from config.json
+// A wrong voice or a too-long text is a 400 too, so only a 400 whose message names the format counts as a format rejection.
+// shortcut: no real format rejection from OpenRouter has been seen, so the words are a guess; widen them if a model that rejects pcm logs a 400 without them
+const FORMAT_ERROR = /response_format|\b(pcm|mp3)\b/i
+
 export class OpenRouterTTS implements TTSProvider {
   public readonly id = 'openrouter'
   public readonly format = 'pcm'
@@ -80,26 +84,27 @@ export class OpenRouterTTS implements TTSProvider {
       this.logger.error('OpenRouter TTS requires a model in the voice name (voice_name@model_id), but none was given')
       return null
     }
-    const errorDetail = async (res: Response) => (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 300) || 'no error details'
+    const errorDetail = async (res: Response) => `${res.status}: ${(await res.text()).replace(/\s+/g, ' ').trim().slice(0, 300) || 'no error details'}`
     try {
       const remembered = this.mp3Models.has(model)
       const body = this.requestBody(model, text, voice, lang)
       let res = await this.request(body, remembered ? 'mp3' : 'pcm', signal)
-      const fellBack = !remembered && res.status === 400
-      if (fellBack) {
-        const pcmError = `400: ${await errorDetail(res)}`
-        this.logger.warn(`OpenRouter TTS rejected pcm for model ${model} (${pcmError}), retrying as mp3`)
-        res = await this.request(body, 'mp3', signal)
-        if (!res.ok) {
-          await res.body?.cancel()
-          this.logger.error(`OpenRouter TTS API responded ${pcmError} (mp3 retry responded ${res.status})`)
+      let fellBack = false
+      if (!res.ok) {
+        const detail = await errorDetail(res)
+        const formatError = res.status === 400 && FORMAT_ERROR.test(detail)
+        if (remembered || !formatError) {
+          if (formatError) this.mp3Models.delete(model)
+          this.logger.error(`OpenRouter TTS API responded ${detail}`)
           return null
         }
-      }
-      if (!res.ok) {
-        if (res.status === 400) this.mp3Models.delete(model)
-        this.logger.error(`OpenRouter TTS API responded ${res.status}: ${await errorDetail(res)}`)
-        return null
+        this.logger.warn(`OpenRouter TTS rejected pcm for model ${model} (${detail}), retrying as mp3`)
+        res = await this.request(body, 'mp3', signal)
+        if (!res.ok) {
+          this.logger.error(`OpenRouter TTS API responded ${detail} (mp3 retry responded ${await errorDetail(res)})`)
+          return null
+        }
+        fellBack = true
       }
       const audio = await this.toPCM(res)
       if (fellBack && audio) this.mp3Models.add(model)
