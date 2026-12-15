@@ -38,6 +38,8 @@ export class VoiceLog {
   private queueLength = 0
   // Keyed by speakerKey: messages read in one voice channel are not continuous with another's
   private continuousUser: { [key: string]: { user: string; timestamp: number } } = {}
+  // Keyed by guildKeyString: last unavailable fallback TTS provider warning logged for that guild
+  private warnedFallbackProviders = new Map<string, string>()
 
   constructor(platform: PlatformRuntime, serverConfig: DbServerConfigManager, cacheRefresh: CacheRefresh, app: App) {
     this.platform = platform
@@ -143,11 +145,17 @@ export class VoiceLog {
     if (!fallback.enabled) return undefined
     const system = this.audio.systemVoice()
     const provider = fallback.provider || system.provider
+    const guildKey = guildKeyString(member.scope)
     const reason = this.audio.unavailableReason(provider)
     if (reason) {
-      this._logger.error(`Guild ${data.serverID} uses unavailable fallback TTS provider "${provider}": ${reason}`)
+      const warning = `${provider}:${reason}`
+      if (this.warnedFallbackProviders.get(guildKey) !== warning) {
+        this.warnedFallbackProviders.set(guildKey, warning)
+        this._logger.warn(`Guild ${data.serverID} uses unavailable fallback TTS provider "${provider}": ${reason}`)
+      }
       return undefined
     }
+    this.warnedFallbackProviders.delete(guildKey)
     const messageLang = fallback.messageLang || DEFAULT_FALLBACK_MESSAGE_LANG
     const template = this.lang.get(messageLang).display.voice_tts[textKey]
     if (!template) return undefined
