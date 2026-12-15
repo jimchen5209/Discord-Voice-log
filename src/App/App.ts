@@ -2,6 +2,7 @@ import { type ILogObj, Logger } from 'tslog'
 import { Audio } from '../Audio/Audio'
 import { GoogleCloudTTS } from '../Audio/Providers/GoogleCloudTTS'
 import { GoogleTranslateTTS } from '../Audio/Providers/GoogleTranslateTTS'
+import { OpenRouterTTS } from '../Audio/Providers/OpenRouterTTS'
 import { XaiTTS } from '../Audio/Providers/XaiTTS'
 import { Config } from '../Config'
 import { PluginManager } from '../Plugin/Core'
@@ -30,7 +31,12 @@ export function createApp(): App {
   const providers = [
     new GoogleTranslateTTS(mainLogger),
     new GoogleCloudTTS(() => config.tts.providers.googleTTS.apiKey, mainLogger),
-    new XaiTTS(() => config.tts.providers.xaiTTS.apiKey, mainLogger)
+    new XaiTTS(() => config.tts.providers.xaiTTS.apiKey, mainLogger),
+    new OpenRouterTTS(
+      () => config.tts.providers.openrouterTTS.apiKey,
+      () => config.tts.providers.openrouterTTS.instructions,
+      mainLogger
+    )
   ]
   const systemProvider = config.tts.systemVoice.provider
   if (!providers.some((provider) => provider.id === systemProvider)) {

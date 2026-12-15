@@ -51,8 +51,12 @@ export class AudioCache {
     this.logger = options.logger?.getSubLogger({ name: 'AudioCache' })
   }
 
-  private pathFor(provider: TTSProvider, text: string, lang: string, voice = ''): string {
-    return `${this.dir}/${createHash('md5').update(`${provider.id}:${text}-${lang}-${voice}`).digest('hex')}.${EXTENSIONS[provider.format]}`
+  // The salt is only appended when present, so keys without one are unchanged
+  private pathFor(provider: TTSProvider, text: string, lang: string, voice: string): string {
+    const hash = createHash('md5').update(`${provider.id}:${text}-${lang}-${voice}`)
+    const salt = provider.cacheSalt?.()
+    if (salt) hash.update(`-salt:${salt}`)
+    return `${this.dir}/${hash.digest('hex')}.${EXTENSIONS[provider.format]}`
   }
 
   // Resolves to the cached file path, synthesizing it on a miss; null when synthesis failed.
