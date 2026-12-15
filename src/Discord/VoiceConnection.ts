@@ -7,9 +7,12 @@ import type { ChannelRef, GuildKey } from '../Platform/Scope'
 import type { VoicePlayback, VoiceSession } from '../Platform/VoicePlayback'
 import type { Discord } from './Discord'
 
+const RECONNECT_DELAY_MS = 5 * 1000
+
 export class DiscordVoicePlayback implements VoicePlayback {
   public readonly multiChannel = false
   public readonly joinTimeoutMs = DEFAULT_TIMEOUT_IN_MS
+  public readonly reconnectDelayMs = RECONNECT_DELAY_MS
   private discord: Discord
   // The latest session of each guild: a session given up leaves a connection that arrives late only while it is still this
   private owners = new Map<string, DiscordVoice>()
@@ -43,6 +46,8 @@ export class DiscordVoice implements VoiceSession {
   private _init = true
   // Bumped when the connection is torn down: a join started before then is late, and its result is not kept
   private generation = 0
+  private pendingJoins = 0
+  private reconnectTimer: NodeJS.Timeout | undefined
   private destroyed = false
   private guildId: string
   private owners: Map<string, DiscordVoice>
@@ -106,10 +111,14 @@ export class DiscordVoice implements VoiceSession {
   public destroy() {
     this.destroyed = true
     this.teardown()
+    this.releaseOwner()
   }
 
   private teardown() {
     this.generation++
+    this._init = false
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
     this.playback.clear()
     if (this.voice) {
       this.logger.info('Ending voice connection...')
@@ -120,19 +129,32 @@ export class DiscordVoice implements VoiceSession {
     }
   }
 
+  // Only once destroyed and no join is still in flight, so dropLate() can still tell whether this session is latest
+  private releaseOwner() {
+    if (this.destroyed && this.pendingJoins === 0 && this.owners.get(this.guildId) === this) {
+      this.owners.delete(this.guildId)
+    }
+  }
+
   // Keeps the connection the join ends with, unless the session was torn down meanwhile
   private connect(channelID: string) {
     const generation = this.generation
+    this.pendingJoins++
     this.joinVoiceChannel(channelID).then((connection) => {
-      if (generation !== this.generation) {
-        this.dropLate(connection)
-        return
+      try {
+        if (generation !== this.generation) {
+          this.dropLate(connection)
+          return
+        }
+        this.voice = connection
+        this._init = false
+        if (!connection) return
+        this.listen(connection, channelID)
+        this.logger.info('Connected')
+      } finally {
+        this.pendingJoins--
+        this.releaseOwner()
       }
-      this.voice = connection
-      this._init = false
-      if (!connection) return
-      this.listen(connection, channelID)
-      this.logger.info('Connected')
     })
   }
 
@@ -169,24 +191,28 @@ export class DiscordVoice implements VoiceSession {
       const channelId = connection.channelID
       if (channelId) {
         if (channelId !== this._channelId) {
+          const previousChannelId = this._channelId
           this._channelId = channelId
           this.logger.settings.prefix = [`[${channelId}]`]
-          this.logger.warn(`Voice channel changed from ${this._channelId} to ${channelId}`)
+          this.logger.warn(`Voice channel changed from ${previousChannelId} to ${channelId}`)
         }
         this.switchChannel(channelId)
       }
     })
     connection.once('disconnect', (err) => {
       this.logger.error(err?.message, err)
-      // Reconnecting: not ended, so sessionsOf keeps the session; connect() sets it back to false
+      // Reconnecting: not ended, so sessionsOf keeps the session; connect() or teardown() sets it back to false
       this._init = true
       connection.stopPlaying()
+      connection.removeAllListeners()
+      if (this.voice === connection) this.voice = undefined
       this.client.leaveVoiceChannel(channelID)
-      this.logger.warn('Trying to reconnect in 5 seconds...')
-      setTimeout(() => {
+      this.logger.warn(`Trying to reconnect in ${RECONNECT_DELAY_MS / 1000} seconds...`)
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = undefined
         // Destroyed or switched since: that teardown ended this connection's reconnect
         if (generation === this.generation) this.connect(this._channelId || channelID)
-      }, 5 * 1000)
+      }, RECONNECT_DELAY_MS)
     })
   }
 
