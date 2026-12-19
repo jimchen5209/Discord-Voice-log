@@ -6,6 +6,10 @@ The upgrade steps are in the [README](../README.md#upgrading). This page explain
 
 `pnpm migrate` first checks the data version record and the assets, and stops before touching the database if the record is malformed or newer than the code or an asset file is invalid (see [Data version](#data-version)). It then waits up to about 10 seconds if another connection holds the database locked, stops there if there is nothing to migrate, [backs up](#backups) the data, applies pending database migrations (`prisma migrate deploy`), imports the MongoDB dump if there is one (see the [MongoDB to SQLite migration guide](migration/MONGODB_TO_SQLITE_MIGRATION.md)), and upgrades the member files in `assets/` to the current [data version](#data-version). Running it again changes nothing and makes no backup.
 
+## OpenRouter TTS (config version 6.1)
+
+`config.json` gets `tts.providers.openrouterTTS` (`{ "apiKey": "", "instructions": "" }`) for the `openrouter` provider. The first start backs up the old file as `config-<old version>.json` and exits with [code 78](#exit-code-78); check `config.json` and start again. Nothing else changes.
+
 ## Platform scope (config version 6, data version 3)
 
 This release prepares for more than one platform (Fluxer, official and self-hosted) next to Discord. Nothing changes for Discord users once the upgrade is done:

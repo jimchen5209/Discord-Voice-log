@@ -3,7 +3,7 @@ import type { SystemVoiceConfig, TTSConfig } from '../Types'
 
 export interface RawTTSConfig {
   tts?: {
-    providers?: { googleTTS?: { apiKey?: string }; xaiTTS?: { apiKey?: string } }
+    providers?: { googleTTS?: { apiKey?: string }; xaiTTS?: { apiKey?: string }; openrouterTTS?: { apiKey?: string; instructions?: string } }
     systemVoice?: Partial<SystemVoiceConfig>
   }
   googleTTS?: { apiKey?: string }
@@ -25,6 +25,10 @@ export function mergeTTS(raw: RawTTSConfig): TTSConfig {
       },
       xaiTTS: {
         apiKey: xaiFromFile ? xaiFromFile : fallback.providers.xaiTTS.apiKey
+      },
+      openrouterTTS: {
+        apiKey: providers?.openrouterTTS?.apiKey ? providers.openrouterTTS.apiKey : fallback.providers.openrouterTTS.apiKey,
+        instructions: providers?.openrouterTTS?.instructions ? providers.openrouterTTS.instructions : fallback.providers.openrouterTTS.instructions
       }
     },
     systemVoice: mergeSystemVoice(raw.tts?.systemVoice ?? raw.systemVoice)
