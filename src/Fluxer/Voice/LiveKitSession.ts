@@ -3,6 +3,7 @@
 // as they are, without decoding or re-encoding. Playback only: nothing is subscribed to.
 
 import { EventEmitter } from 'node:events'
+import { BlockList, isIP } from 'node:net'
 import {
   AddTrackRequest,
   DataPacket,
@@ -87,6 +88,45 @@ export function isTlsEndpoint(endpoint: string) {
   }
 }
 
+// Loopback, private, link-local and unspecified addresses: an instance must not point the bot's host at its own network
+const PRIVATE_ADDRESSES = new BlockList()
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16]
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4')
+}
+for (const [network, prefix] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10]
+] as const) {
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6')
+}
+
+// An IP written in the endpoint, or localhost (always loopback, RFC 6761). Other host names are not resolved, as a check
+// before connecting would not stop DNS rebinding anyway
+export function isPrivateEndpoint(endpoint: string) {
+  let host: string
+  try {
+    // Without IPv6 brackets, nor the trailing dot of a fully qualified name (localhost., 127.0.0.1.)
+    host = parseEndpoint(endpoint)
+      .hostname.replace(/^\[(.*)\]$/, '$1')
+      .replace(/\.$/, '')
+  } catch {
+    return false
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  const family = isIP(host)
+  return family !== 0 && PRIVATE_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6')
+}
+
 export function signalUrl(endpoint: string, token: string) {
   const url = parseEndpoint(endpoint)
   url.protocol = url.protocol === 'http:' || url.protocol === 'ws:' ? 'ws:' : 'wss:'
@@ -122,10 +162,13 @@ export class LiveKitSession extends EventEmitter {
   private identity: string | undefined
   // The server removed the track (microphone permission revoked: a Fluxer server mute); a new one is published once allowed
   private unpublished = false
+  private republishing = false
   private offerId = 0
   private pingTimer: NodeJS.Timeout | undefined
   private listenerTimer: NodeJS.Timeout | undefined
   private waiters = new Map<SignalCase, { filter(value: unknown): boolean; resolve(value: unknown): void }>()
+  // Signals handled one after another, see open()
+  private signals: Promise<void> = Promise.resolve()
   private endpoint: string
   private token: string
   private logger: Logger<ILogObj>
@@ -143,7 +186,15 @@ export class LiveKitSession extends EventEmitter {
     const ws = new WebSocket(signalUrl(this.endpoint, this.token))
     this.ws = ws
     ws.on('message', (data: Buffer) => {
-      this.onSignal(SignalResponse.fromBinary(data)).catch((error) => this.logger.error('LiveKit signal failed:', error))
+      const response = SignalResponse.fromBinary(data)
+      // Waiters at once: a signal being handled may wait for a later one (republish waits for trackPublished)
+      this.resolveWaiter(response)
+      // The rest in order, so a trickle never reaches a peer before the description it belongs to
+      this.signals = this.signals
+        .then(() => this.onSignal(response))
+        .catch((error) => {
+          this.logger.error('LiveKit signal failed:', error)
+        })
     })
     ws.on('close', (code, reason) => this.markLost(false, `signal socket closed (${code} ${reason.toString()})`))
     ws.on('error', (error) => this.logger.warn(`LiveKit signal socket error: ${error.message}`))
@@ -202,20 +253,24 @@ export class LiveKitSession extends EventEmitter {
   // The removed track's transceiver cannot carry a new track (the server already saw its media), so a new one is added
   private async republish() {
     const pub = this.pub
-    if (!pub) return
+    if (!pub || this.republishing) return
+    this.republishing = true
     this.unpublished = false
     try {
       const sender = pub.getSenders().find((s) => s.track === this.track)
       if (sender) pub.removeTrack(sender)
       this.track = new MediaStreamTrack({ kind: 'audio' })
       await this.publishTrack(pub)
+      if (this.lost) return
+      clearTimeout(this.listenerTimer)
+      this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
+      this.logger.info('Microphone allowed again, track republished')
     } catch (error) {
       this.unpublished = true // retried on the next participant update
       throw error
+    } finally {
+      this.republishing = false
     }
-    clearTimeout(this.listenerTimer)
-    this.listenerTimer = setTimeout(() => this.markHeard(), LISTENER_WAIT_MS)
-    this.logger.info('Microphone allowed again, track republished')
   }
 
   public write(packet: RtpPacket) {
@@ -267,29 +322,37 @@ export class LiveKitSession extends EventEmitter {
 
   private wait<K extends SignalCase>(kind: K, filter: (value: SignalValue<K>) => boolean = () => true): Promise<SignalValue<K>> {
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`LiveKit: timed out waiting for ${kind}`)), STEP_TIMEOUT_MS)
-      this.once('lost', () => {
+      // Removed however the wait ends, so republishing does not pile up 'lost' listeners
+      const onLost = () => {
         clearTimeout(timer)
         reject(ERR_SESSION_LOST)
-      })
+      }
+      const timer = setTimeout(() => {
+        this.off('lost', onLost)
+        reject(new Error(`LiveKit: timed out waiting for ${kind}`))
+      }, STEP_TIMEOUT_MS)
+      this.once('lost', onLost)
       this.waiters.set(kind, {
         filter: (value) => filter(value as SignalValue<K>),
         resolve: (value) => {
           clearTimeout(timer)
+          this.off('lost', onLost)
           resolve(value)
         }
       })
     }) as Promise<SignalValue<K>>
   }
 
-  private async onSignal({ message }: SignalResponse) {
+  private resolveWaiter({ message }: SignalResponse) {
     if (!message.case) return
     const waiter = this.waiters.get(message.case)
     if (waiter?.filter(message.value)) {
       this.waiters.delete(message.case)
       waiter.resolve(message.value)
     }
+  }
 
+  private async onSignal({ message }: SignalResponse) {
     switch (message.case) {
       // The server opens the subscriber session; nothing is subscribed, but it must be answered
       case 'offer': {
@@ -319,7 +382,12 @@ export class LiveKitSession extends EventEmitter {
         }
         // An empty source list allows every source
         const sources = self?.permission?.canPublishSources
-        if (this.unpublished && self?.permission?.canPublish && (!sources?.length || sources.includes(TrackSource.MICROPHONE))) await this.republish()
+        if (this.unpublished && !this.republishing && self?.permission?.canPublish && (!sources?.length || sources.includes(TrackSource.MICROPHONE))) {
+          // Run off the signal chain so waiting for trackPublished does not stall leave, refreshToken, or trickle
+          this.republish().catch((error) => {
+            if (!this.lost) this.logger.error('LiveKit republish failed:', error)
+          })
+        }
         break
       }
       case 'trackUnpublished':

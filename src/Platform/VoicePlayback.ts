@@ -17,6 +17,8 @@ export interface VoicePlayback {
   readonly multiChannel: boolean
   // How long a join may take before it is given up
   readonly joinTimeoutMs: number
+  // Delay a session waits before reconnecting on its own; added to joinTimeoutMs when join() reuses a reconnecting session
+  readonly reconnectDelayMs?: number
   connect(guild: GuildKey, channelId: string): VoiceSession
   // A ready connection the platform already has in the guild
   adoptExisting(guild: GuildKey): VoiceSession | undefined

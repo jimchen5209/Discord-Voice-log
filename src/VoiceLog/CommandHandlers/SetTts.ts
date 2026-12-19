@@ -3,8 +3,6 @@ import { type CommandRequest, TTS_OPTION, TTS_OPTION_NAMES } from '../../Platfor
 import { genErrorMessage, genTTSSuccessMessage } from '../Embeds'
 import { beginCommand, type CommandDeps, requireVoice } from './Guard'
 
-const ERR_MISSING_LANG = 'Language not exist.'
-
 export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) {
   const begun = await beginCommand(deps, request, 'manageMessages')
   if (!begun) return
@@ -17,8 +15,16 @@ export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) 
     return
   }
   // A client with the old command definition still sends `type` (now `provider`); refuse instead of a false success
-  if (Object.keys(options).some((key) => !TTS_OPTION_NAMES.includes(key))) {
-    await request.reply.send([genErrorMessage('Unknown option. Restart Discord to load the latest /voice tts command.')], { private: true })
+  const unknown = Object.keys(options).filter((key) => !TTS_OPTION_NAMES.includes(key))
+  if (unknown.length > 0) {
+    await request.reply.send(
+      [
+        genErrorMessage(`Unknown option: ${unknown.map((key) => `\`${key}\``).join(', ')}\nRestart Discord if your client shows outdated options for \`/voice tts\`.`, [
+          { name: 'Options', value: TTS_OPTION_NAMES.map((key) => `\`${key}\``).join(', ') }
+        ])
+      ],
+      { private: true }
+    )
     return
   }
 
@@ -30,18 +36,30 @@ export async function commandSetTTS(deps: CommandDeps, request: CommandRequest) 
   const voiceName = options[TTS_OPTION.voiceName]
   if (typeof enabled === 'boolean') ttsConfig.enabled = enabled
   if (typeof provider === 'string') {
+    const providers = deps.audio.providerIds()
+    if (!providers.includes(provider)) {
+      await request.reply.send(
+        [genErrorMessage(`Unknown ${TTS_OPTION.provider}: \`${provider}\``, [{ name: 'TTS providers', value: providers.map((id) => `\`${id}\``).join(', ') || '-' }])],
+        { private: true }
+      )
+      return
+    }
     const reason = deps.audio.unavailableReason(provider)
     if (reason) {
       // The reason can name config keys, so it only goes to the log
       deps.logger.warn(`Guild ${request.guild.guildId} cannot use TTS provider "${provider}": ${reason}`)
-      await request.reply.send([genErrorMessage('This voice is currently unavailable.')], { private: true })
+      await request.reply.send([genErrorMessage(`TTS provider \`${provider}\` is currently unavailable.`)], { private: true })
       return
     }
     ttsConfig.provider = provider
   }
   if (typeof messageLang === 'string') {
     if (!deps.lang.isExist(messageLang)) {
-      await request.reply.send([genErrorMessage(ERR_MISSING_LANG)], { private: true })
+      const langs = deps.lang
+        .entries()
+        .map(([id, value]) => `\`${id}\` ${value.displayName}`)
+        .join('\n')
+      await request.reply.send([genErrorMessage(`Unknown ${TTS_OPTION.messageLang}: \`${messageLang}\``, [{ name: 'Languages', value: langs || '-' }])], { private: true })
       return
     }
     ttsConfig.messageLang = messageLang
