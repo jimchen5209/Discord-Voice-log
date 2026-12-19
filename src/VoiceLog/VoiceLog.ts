@@ -239,6 +239,7 @@ export class VoiceLog {
       return
     }
     const detail = result.error.trim().slice(0, 1000)
+    // shortcut: compares full error string, normalize dynamic IDs if an upstream provider includes per-request IDs or timestamps
     if (!detail || this.lastTtsErrors.get(key) === detail) return
     this.lastTtsErrors.set(key, detail)
     const text = result.text.trim()
