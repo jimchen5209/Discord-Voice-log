@@ -127,13 +127,17 @@ export class Audio {
     return this.enqueue(queue, this.tts(this.systemRequest(MOVED_TEXT), onResult))
   }
 
-  // fallback is played when the member has nothing set for type; fallbackTts is used when neither resolves an asset
-  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string, fallbackTts?: TTSRequest, onResult?: TTSObserver) {
+  // fallback is played when the member has nothing set for type; fallbackTts is resolved only when neither yields an asset
+  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string, fallbackTts?: () => TTSRequest | undefined, onResult?: TTSObserver) {
     return this.enqueue(
       queue,
       this.resolveMember(member, type, onResult)
         .then((asset) => asset ?? (fallback ? this.resolveMember(member, fallback, onResult) : undefined))
-        .then((asset) => asset ?? (fallbackTts ? this.tts(fallbackTts, onResult) : undefined))
+        .then((asset) => {
+          if (asset) return asset
+          const request = fallbackTts?.()
+          return request ? this.tts(request, onResult) : undefined
+        })
     )
   }
 

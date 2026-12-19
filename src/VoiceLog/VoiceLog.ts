@@ -137,7 +137,7 @@ export class VoiceLog {
       const voice = this._voice.voiceIn(guild, channel.channelId)
       if (voice) {
         const observer = this.ttsObserver(guild, channel.channelId)
-        const fallbackTts = data ? this.resolveFallbackTts(data, streaming ? 'stream_started' : 'stream_ended', member, observer) : undefined
+        const fallbackTts = data ? () => this.resolveFallbackTts(data, streaming ? 'stream_started' : 'stream_ended', member, observer) : undefined
         this.audio.announceMember(voice.playback, member, eventType, undefined, fallbackTts, observer)
         this.resetContinuousSpeaker(guild, channel.channelId)
       }
@@ -281,7 +281,7 @@ export class VoiceLog {
           const isOld = announcement.channel === oldChannel
           const others = isOld ? connection?.othersInLeft : connection?.othersInEntered
           const type = others ? (isOld ? 'connection_removed' : 'connection_added') : announcement.type
-          const fallbackTts = data ? this.resolveFallbackTts(data, `member_${type}`, member, observer) : undefined
+          const fallbackTts = data ? () => this.resolveFallbackTts(data, `member_${type}`, member, observer) : undefined
           this.audio.announceMember(voice.playback, member, type, others ? announcement.type : undefined, fallbackTts, observer)
           this.resetContinuousSpeaker(guild, channelId)
         }
