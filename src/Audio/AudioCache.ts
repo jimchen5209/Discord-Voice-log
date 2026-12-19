@@ -170,9 +170,8 @@ export class AudioCache {
     const synthesis = Promise.resolve()
       .then(() => provider.synthesize(text, lang, voice, signal))
       .catch((error: unknown): SynthesisResult => {
-        const message = error instanceof Error ? error.message : String(error)
         this.logger?.error(`${provider.id} failed to synthesize "${text}":`, error)
-        return { ok: false, error: message }
+        return { ok: false, error: `${provider.id} synthesis failed unexpectedly` }
       })
     // Not every step of synthesize() honors the signal, so the race enforces the limit
     let resolveTimeout!: (value: undefined) => void
