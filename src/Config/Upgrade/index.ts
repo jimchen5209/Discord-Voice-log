@@ -7,7 +7,7 @@ import type { ConfigValue, PlatformConfig, SQLiteConfig } from '../Types'
 import { mergeDiscordConfig, mergeFluxerConfig, type RawPlatformConfig } from './Platform'
 import { mergeTTS, type RawTTSConfig } from './TTS'
 
-export const CONFIG_VERSION = 6
+export const CONFIG_VERSION = 6.1
 
 // config.json as read from disk, with every key any earlier version used
 export type RawConfig = RawPlatformConfig &

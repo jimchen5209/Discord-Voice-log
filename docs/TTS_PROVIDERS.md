@@ -1,6 +1,6 @@
 # Adding a TTS provider
 
-A TTS provider turns text into audio bytes. Caching, queueing and playback are done by the audio module, so a provider is one class plus a line that registers it. The existing ones are in `src/Audio/Providers/`: `GoogleTranslateTTS.ts`, `GoogleCloudTTS.ts` and `XaiTTS.ts`.
+A TTS provider turns text into audio bytes. Caching, queueing and playback are done by the audio module, so a provider is one class plus a line that registers it. The existing ones are in `src/Audio/Providers/`: `GoogleTranslateTTS.ts`, `GoogleCloudTTS.ts`, `XaiTTS.ts` and `OpenRouterTTS.ts`.
 
 ## The provider
 
@@ -11,12 +11,13 @@ Add `src/Audio/Providers/<Name>TTS.ts` with a class that implements `TTSProvider
 - `usesVoice`: `false` when the provider has no voices. The voice is then always empty and left out of the cache key.
 - `unavailableReason()`: why the provider cannot be used right now, such as a missing API key, or `undefined`. `/voice tts` refuses a provider with a reason and logs the reason.
 - `synthesize(text, lang, voice, signal)`: resolves to the audio bytes, or `null` on failure. Log the failure in English with the provider's logger and return `null`; do not throw.
+- `cacheSalt()` (optional): settings outside the request that change the audio, such as a value from `config.json`. When it returns a non-empty string, it is added to the cache key, so changing the setting synthesizes the texts again.
 
 `lang` and `voice` come from the TTS file, or from `voice_lang` and `voice_name` of `/voice tts` for voice messages. Send them as given; they never go in the config.
 
 Send every HTTP request through `fetchWithRetry` from `src/Audio/FetchWithRetry.ts` and pass it `signal`. It retries a 429, a 5xx or a network error up to twice, after 0.5 s then 1 s or the `Retry-After`, and returns the last response or throws the last error. `signal` aborts at the 30 second synthesis limit. Work that does not follow the signal, like decoding, is cut off by the same limit in `AudioCache`, which then logs an error and discards a late result.
 
-`AudioCache` stores the result in `caches/` under the md5 of `<id>:<text>-<lang>-<voice>`, with the extension `.opus` or `.pcm`. A `null` or empty result is never cached, so the next announcement tries again.
+`AudioCache` stores the result in `caches/` under the md5 of `<id>:<text>-<lang>-<voice>`, with the extension `.opus` or `.pcm`. A non-empty `cacheSalt()` is added to the md5 input, so keys without one are unchanged. A `null` or empty result is never cached, so the next announcement tries again.
 
 ## Registering it
 
