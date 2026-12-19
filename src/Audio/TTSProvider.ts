@@ -1,5 +1,7 @@
 import type { AudioFormat } from './AudioAsset'
 
+export type SynthesisResult = { ok: true; audio: Uint8Array } | { ok: false; error: string }
+
 // A replaceable speech engine. It only turns text into audio bytes;
 // caching, queueing and playback are handled elsewhere.
 export interface TTSProvider {
@@ -13,5 +15,5 @@ export interface TTSProvider {
   // Settings outside the request that change the audio (such as config.json values), added to the cache key when not empty
   cacheSalt?(): string
   // signal aborts at the synthesis time limit; pass it to every fetch
-  synthesize(text: string, lang: string, voice: string, signal: AbortSignal): Promise<Uint8Array | null>
+  synthesize(text: string, lang: string, voice: string, signal: AbortSignal): Promise<SynthesisResult>
 }

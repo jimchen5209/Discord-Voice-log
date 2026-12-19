@@ -1,7 +1,7 @@
 import type { MPEGDecoderWebWorker } from 'mpg123-decoder'
 import type { ILogObj, Logger } from 'tslog'
 import { fetchWithRetry } from '../FetchWithRetry'
-import type { TTSProvider } from '../TTSProvider'
+import type { SynthesisResult, TTSProvider } from '../TTSProvider'
 
 // Google Translate TTS, decoded to 48kHz stereo s16 PCM
 export class GoogleTranslateTTS implements TTSProvider {
@@ -35,14 +35,14 @@ export class GoogleTranslateTTS implements TTSProvider {
     return run
   }
 
-  public async synthesize(text: string, lang: string, _voice: string, signal: AbortSignal): Promise<Uint8Array | null> {
+  public async synthesize(text: string, lang: string, _voice: string, signal: AbortSignal): Promise<SynthesisResult> {
     // URLSearchParams encodes &, # and ? in the text, which encodeURI left as URL syntax
     const ttsURL = `https://translate.google.com.tw/translate_tts?${new URLSearchParams({ ie: 'UTF-8', q: text, tl: lang, client: 'tw-ob' })}`
     try {
       const res = await fetchWithRetry(ttsURL, { signal })
       if (!res.ok) {
         this.logger.error(`TTS ${text} in ${lang} download failed. response code: ${res.status}`)
-        return null
+        return { ok: false, error: `Google Translate TTS responded ${res.status}` }
       }
       const mp3 = new Uint8Array(await res.arrayBuffer())
       // Decode mp3 to PCM 24kHz mono f32
@@ -61,12 +61,11 @@ export class GoogleTranslateTTS implements TTSProvider {
 
         pcm.set([i1, i1, i2, i2], index * 4) // 24kHz mono to 48kHz stereo
       })
-      return new Uint8Array(pcm.buffer)
+      return { ok: true, audio: new Uint8Array(pcm.buffer) }
     } catch (error) {
-      if (error instanceof Error) {
-        this.logger.error(`TTS ${text} in ${lang} download failed: ${error.message}`, error)
-      }
-      return null
+      const detail = error instanceof Error ? error.message : String(error)
+      this.logger.error(`TTS ${text} in ${lang} download failed: ${detail}`, error)
+      return { ok: false, error: `Google Translate TTS request failed: ${detail}` }
     }
   }
 }

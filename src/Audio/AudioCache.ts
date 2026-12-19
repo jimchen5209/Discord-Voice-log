@@ -4,7 +4,7 @@ import { readdir, stat, unlink, utimes } from 'node:fs/promises'
 import type { ILogObj, Logger } from 'tslog'
 import { TEMP_SUFFIX, writeAtomic } from '../Shared/WriteAtomic'
 import type { AudioFormat } from './AudioAsset'
-import type { TTSProvider } from './TTSProvider'
+import type { SynthesisResult, TTSProvider } from './TTSProvider'
 
 const EXTENSIONS: Record<AudioFormat, string> = { ogg: 'opus', pcm: 'pcm' }
 // Files used this recently are never evicted, whatever the size and age limits, so a file that is
@@ -24,6 +24,8 @@ export interface AudioCacheOptions {
   logger?: Logger<ILogObj>
 }
 
+export type CacheResult = { ok: true; path: string; fromCache: boolean } | { ok: false; error?: string }
+
 export interface EvictionResult {
   removed: number
   freedBytes: number
@@ -38,7 +40,7 @@ export class AudioCache {
   private readonly evictDelayMs: number
   private readonly synthesisTimeoutMs: number
   private readonly logger: Logger<ILogObj> | undefined
-  private readonly inFlight = new Map<string, Promise<string | null>>()
+  private readonly inFlight = new Map<string, Promise<CacheResult>>()
   private evicting: Promise<EvictionResult> | undefined
   private evictTimer: NodeJS.Timeout | undefined
 
@@ -59,13 +61,13 @@ export class AudioCache {
     return `${this.dir}/${hash.digest('hex')}.${EXTENSIONS[provider.format]}`
   }
 
-  // Resolves to the cached file path, synthesizing it on a miss; null when synthesis failed.
+  // Resolves to the cached file path, synthesizing it on a miss; error is set when the TTS provider failed.
   // Concurrent misses for the same key share one synthesis and one write.
-  public async getOrCreate(provider: TTSProvider, text: string, lang: string, voice = ''): Promise<string | null> {
+  public async getOrCreate(provider: TTSProvider, text: string, lang: string, voice = ''): Promise<CacheResult> {
     const path = this.pathFor(provider, text, lang, voice)
     if (existsSync(path)) {
       await this.touch(path)
-      return path
+      return { ok: true, path, fromCache: true }
     }
     const pending = this.inFlight.get(path)
     if (pending) return pending
@@ -157,10 +159,21 @@ export class AudioCache {
     this.evictTimer.unref()
   }
 
-  private async create(provider: TTSProvider, path: string, text: string, lang: string, voice: string): Promise<string | null> {
+  private async create(provider: TTSProvider, path: string, text: string, lang: string, voice: string): Promise<CacheResult> {
+    const unavailable = provider.unavailableReason()
+    if (unavailable) {
+      this.logger?.error(`${provider.id} is unavailable: ${unavailable}`)
+      return { ok: false, error: `TTS provider \`${provider.id}\` is currently unavailable.` }
+    }
     const timeout = this.synthesisTimeoutMs
     const signal = AbortSignal.timeout(timeout)
-    const synthesis = provider.synthesize(text, lang, voice, signal)
+    const synthesis = Promise.resolve()
+      .then(() => provider.synthesize(text, lang, voice, signal))
+      .catch((error: unknown): SynthesisResult => {
+        const message = error instanceof Error ? error.message : String(error)
+        this.logger?.error(`${provider.id} failed to synthesize "${text}":`, error)
+        return { ok: false, error: message }
+      })
     // Not every step of synthesize() honors the signal, so the race enforces the limit
     let resolveTimeout!: (value: undefined) => void
     const timedOut = new Promise<undefined>((resolve) => {
@@ -168,34 +181,34 @@ export class AudioCache {
     })
     const onAbort = () => resolveTimeout(undefined)
     signal.addEventListener('abort', onAbort)
-    const data = await Promise.race([synthesis, timedOut]).finally(() => signal.removeEventListener('abort', onAbort))
-    if (data === undefined) {
+    const result = await Promise.race([synthesis, timedOut]).finally(() => signal.removeEventListener('abort', onAbort))
+    if (result === undefined) {
       this.logger?.error(`${provider.id} did not finish "${text}" within ${timeout / 1000} s`)
       synthesis
         .then((late) => {
-          if (late) this.logger?.warn(`${provider.id} finished "${text}" after the time limit; discarded`)
+          if (late.ok) this.logger?.warn(`${provider.id} finished "${text}" after the time limit; discarded`)
         })
         .catch(() => {
           // Nothing waits on it any more; this only stops an unhandled rejection
         })
-      return null
+      return { ok: false, error: `${provider.id} timed out after ${timeout / 1000} s` }
     }
-    if (data === null) return null
+    if (!result.ok) return { ok: false, error: result.error }
     // An empty file would be a cache hit that plays nothing until it is evicted
-    if (data.length === 0) {
+    if (result.audio.length === 0) {
       this.logger?.error(`${provider.id} returned no audio for "${text}"; not caching it`)
-      return null
+      return { ok: false, error: `${provider.id} returned no audio` }
     }
     // A crash mid-write leaves only a *.tmp file, which never matches a cache key
     try {
-      await writeAtomic(path, data)
+      await writeAtomic(path, result.audio)
     } catch (error) {
-      // Same as a failed synthesis: log it and play nothing, never reject the caller
+      // Local cache I/O failure, not a provider error: log it and play nothing, never reject the caller
       this.logger?.error(`Failed to write cache file ${path}:`, error)
-      return null
+      return { ok: false }
     }
     this.scheduleEviction()
-    return path
+    return { ok: true, path, fromCache: false }
   }
 }
 

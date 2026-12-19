@@ -3,16 +3,16 @@ import { vsprintf } from 'sprintf-js'
 import type { ILogObj, Logger } from 'tslog'
 import type { App } from '../App/App'
 import { memberAssetDir } from '../Audio/AssetPaths'
-import type { Audio, TTSRequest } from '../Audio/Audio'
+import type { Audio, TTSObserver, TTSRequest, TTSResult } from '../Audio/Audio'
 import type { DbServerConfigManager, IServerConfig } from '../Db/ServerConfig'
 import type { PlatformRuntime } from '../Platform/Runtime'
-import { type GuildKey, guildKeyString } from '../Platform/Scope'
+import { type ChannelRef, type GuildKey, guildKeyString } from '../Platform/Scope'
 import type { ChannelView, ConnectionView, MemberView, MessageView, VoicePresenceChange, VoiceStreamChange } from '../Platform/Views'
 import type { Lang } from '../Shared/Lang'
 import type { CacheRefresh } from './CacheRefresh'
 import { DEFAULT_FALLBACK_MESSAGE_LANG } from './CommandHandlers/VoiceFallback'
 import { VoiceLogCommands } from './CommandHandlers/VoiceLogCommands'
-import { genVoiceLogEmbed } from './Embeds'
+import { genErrorMessage, genVoiceLogEmbed } from './Embeds'
 import { parseMessage } from './MessageText'
 import { VoiceLogText } from './Text'
 import { VoiceLogVoice } from './VoiceLogVoice'
@@ -40,6 +40,8 @@ export class VoiceLog {
   private continuousUser: { [key: string]: { user: string; timestamp: number } } = {}
   // Keyed by guildKeyString: last unavailable fallback TTS provider warning logged for that guild
   private warnedFallbackProviders = new Map<string, string>()
+  // Keyed by `${speakerKey}:${provider}`: last TTS error sent to that channel for that provider
+  private lastTtsErrors = new Map<string, string>()
 
   constructor(platform: PlatformRuntime, serverConfig: DbServerConfigManager, cacheRefresh: CacheRefresh, app: App) {
     this.platform = platform
@@ -82,12 +84,14 @@ export class VoiceLog {
 
         this._logger.debug(`[User ${message.authorId}] to [Channel ${message.channelId}] ${isContinuous ? '(Continuous)' : ''}: ${text}`)
 
+        const observer = this.ttsObserver(guild, message.channelId)
         const tts = data.voiceMessageTTS
         if (!this.audio.providerIds().includes(tts.provider)) {
           this._logger.error(`Guild ${guild.guildId} uses unknown TTS provider "${tts.provider}", set it again with /voice tts`)
+          observer({ provider: tts.provider, lang: tts.voiceLang, voice: tts.voiceName, text, error: `Unknown TTS provider: ${tts.provider}` })
           return
         }
-        this.audio.speak(voice.playback, { provider: tts.provider, text, lang: tts.voiceLang, voice: tts.voiceName })
+        this.audio.speak(voice.playback, { provider: tts.provider, text, lang: tts.voiceLang, voice: tts.voiceName }, observer)
         this.continuousUser[speaker] = {
           user: message.authorId,
           timestamp: message.timestamp
@@ -132,19 +136,29 @@ export class VoiceLog {
       }
       const voice = this._voice.voiceIn(guild, channel.channelId)
       if (voice) {
-        const fallbackTts = data ? this.resolveFallbackTts(data, streaming ? 'stream_started' : 'stream_ended', member) : undefined
-        this.audio.announceMember(voice.playback, member, eventType, undefined, fallbackTts)
+        const observer = this.ttsObserver(guild, channel.channelId)
+        const fallbackTts = data ? this.resolveFallbackTts(data, streaming ? 'stream_started' : 'stream_ended', member, observer) : undefined
+        this.audio.announceMember(voice.playback, member, eventType, undefined, fallbackTts, observer)
         this.resetContinuousSpeaker(guild, channel.channelId)
       }
     })
   }
 
   // Builds a TTS fallback request when voiceFallback is enabled; unset fields fall back to config systemVoice and en_US
-  private resolveFallbackTts(data: IServerConfig, textKey: string, member: MemberView): TTSRequest | undefined {
+  private resolveFallbackTts(data: IServerConfig, textKey: string, member: MemberView, onResult?: TTSObserver): TTSRequest | undefined {
     const fallback = data.voiceFallback
     if (!fallback.enabled) return undefined
+    const messageLang = fallback.messageLang || DEFAULT_FALLBACK_MESSAGE_LANG
+    const template = this.lang.get(messageLang).display.voice_tts[textKey]
+    if (!template) return undefined
     const system = this.audio.systemVoice()
     const provider = fallback.provider || system.provider
+    const request: TTSRequest = {
+      provider,
+      text: vsprintf(template, [member.displayName]),
+      lang: fallback.voiceLang || system.lang,
+      voice: fallback.voiceName || system.voice
+    }
     const guildKey = guildKeyString(member.scope)
     const reason = this.audio.unavailableReason(provider)
     if (reason) {
@@ -153,18 +167,11 @@ export class VoiceLog {
         this.warnedFallbackProviders.set(guildKey, warning)
         this._logger.warn(`Guild ${data.serverID} uses unavailable fallback TTS provider "${provider}": ${reason}`)
       }
+      onResult?.({ ...request, error: `TTS provider \`${provider}\` is currently unavailable.` })
       return undefined
     }
     this.warnedFallbackProviders.delete(guildKey)
-    const messageLang = fallback.messageLang || DEFAULT_FALLBACK_MESSAGE_LANG
-    const template = this.lang.get(messageLang).display.voice_tts[textKey]
-    if (!template) return undefined
-    return {
-      provider,
-      text: vsprintf(template, [member.displayName]),
-      lang: fallback.voiceLang || system.lang,
-      voice: fallback.voiceName || system.voice
-    }
+    return request
   }
 
   private async onJoin(member: MemberView, guildName: string, newChannel: ChannelView, connection?: ConnectionView) {
@@ -219,6 +226,32 @@ export class VoiceLog {
     }
   }
 
+  // Sends each new TTS provider error to the voice channel once, resetting when that provider succeeds there
+  public ttsObserver(guild: GuildKey, channelId: string): TTSObserver {
+    const channel: ChannelRef = { scope: guild, channelId }
+    return (result) => this.handleTtsResult(channel, result)
+  }
+
+  private handleTtsResult(channel: ChannelRef, result: TTSResult) {
+    const key = `${speakerKey(channel.scope, channel.channelId)}:${result.provider}`
+    if (!('error' in result)) {
+      this.lastTtsErrors.delete(key)
+      return
+    }
+    const detail = result.error.trim().slice(0, 1000)
+    if (!detail || this.lastTtsErrors.get(key) === detail) return
+    this.lastTtsErrors.set(key, detail)
+    const text = result.text.trim()
+    this.platform.text.send(channel, [
+      genErrorMessage(detail, [
+        { name: 'Provider', value: result.provider.trim() || '-' },
+        { name: 'Lang', value: result.lang.trim() || '-' },
+        { name: 'Voice', value: result.voice.trim() || '-' },
+        { name: 'Text', value: text ? (text.length > 500 ? `${text.slice(0, 500)}…` : text) : '-' }
+      ])
+    ])
+  }
+
   // Shared path of join, leave and switch. Each caller keeps its own log text and passes its event types.
   private async publishVoiceEvent(
     member: MemberView,
@@ -243,12 +276,13 @@ export class VoiceLog {
       if (present.includes(channelId)) {
         const voice = this._voice.voiceIn(guild, channelId)
         if (voice) {
+          const observer = this.ttsObserver(guild, channelId)
           // One more / one less connection of a member already in the channel; falls back to the event itself
           const isOld = announcement.channel === oldChannel
           const others = isOld ? connection?.othersInLeft : connection?.othersInEntered
           const type = others ? (isOld ? 'connection_removed' : 'connection_added') : announcement.type
-          const fallbackTts = data ? this.resolveFallbackTts(data, `member_${type}`, member) : undefined
-          this.audio.announceMember(voice.playback, member, type, others ? announcement.type : undefined, fallbackTts)
+          const fallbackTts = data ? this.resolveFallbackTts(data, `member_${type}`, member, observer) : undefined
+          this.audio.announceMember(voice.playback, member, type, others ? announcement.type : undefined, fallbackTts, observer)
           this.resetContinuousSpeaker(guild, channelId)
         }
       }

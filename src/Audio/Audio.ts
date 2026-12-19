@@ -29,6 +29,18 @@ export interface TTSRequest {
   voice: string
 }
 
+export type TTSResult =
+  | { provider: string }
+  | {
+      provider: string
+      lang: string
+      voice: string
+      text: string
+      error: string
+    }
+
+export type TTSObserver = (result: TTSResult) => void
+
 // Contents of <scope dir>/<id>.json (see AssetPaths): provider / lang / voice plus one text per member event
 export type MemberConfig = Record<string, unknown>
 
@@ -72,7 +84,8 @@ export class Audio {
   // Returns the cached file path for the request, or null on failure
   public async synthesize(request: TTSRequest): Promise<string | null> {
     const provider = this.provider(request.provider)
-    return this.cache.getOrCreate(provider, request.text, request.lang, provider.usesVoice ? request.voice : '')
+    const result = await this.cache.getOrCreate(provider, request.text, request.lang, provider.usesVoice ? request.voice : '')
+    return result.ok ? result.path : null
   }
 
   public systemVoice() {
@@ -106,26 +119,26 @@ export class Audio {
     return { provider: provider.id, text, lang, voice: provider.usesVoice ? ((config.voice as string | undefined) ?? '') : '' }
   }
 
-  public announceReady(queue: PlaybackQueue) {
-    return this.enqueue(queue, this.tts(this.systemRequest(READY_TEXT)))
+  public announceReady(queue: PlaybackQueue, onResult?: TTSObserver) {
+    return this.enqueue(queue, this.tts(this.systemRequest(READY_TEXT), onResult))
   }
 
-  public announceMoved(queue: PlaybackQueue) {
-    return this.enqueue(queue, this.tts(this.systemRequest(MOVED_TEXT)))
+  public announceMoved(queue: PlaybackQueue, onResult?: TTSObserver) {
+    return this.enqueue(queue, this.tts(this.systemRequest(MOVED_TEXT), onResult))
   }
 
   // fallback is played when the member has nothing set for type; fallbackTts is used when neither resolves an asset
-  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string, fallbackTts?: TTSRequest) {
+  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string, fallbackTts?: TTSRequest, onResult?: TTSObserver) {
     return this.enqueue(
       queue,
-      this.resolveMember(member, type)
-        .then((asset) => asset ?? (fallback ? this.resolveMember(member, fallback) : undefined))
-        .then((asset) => asset ?? (fallbackTts ? this.tts(fallbackTts) : undefined))
+      this.resolveMember(member, type, onResult)
+        .then((asset) => asset ?? (fallback ? this.resolveMember(member, fallback, onResult) : undefined))
+        .then((asset) => asset ?? (fallbackTts ? this.tts(fallbackTts, onResult) : undefined))
     )
   }
 
-  public speak(queue: PlaybackQueue, request: TTSRequest) {
-    return this.enqueue(queue, this.tts(request))
+  public speak(queue: PlaybackQueue, request: TTSRequest, onResult?: TTSObserver) {
+    return this.enqueue(queue, this.tts(request, onResult))
   }
 
   private provider(id: string): TTSProvider {
@@ -138,13 +151,21 @@ export class Audio {
     return { provider: this.options.systemProvider, text, lang: this.options.systemLang, voice: this.options.systemVoice }
   }
 
-  public async tts(request: TTSRequest): Promise<AudioAsset | undefined> {
-    const path = await this.synthesize(request)
-    return path !== null ? { path, format: this.provider(request.provider).format } : undefined
+  public async tts(request: TTSRequest, onResult?: TTSObserver): Promise<AudioAsset | undefined> {
+    const provider = this.provider(request.provider)
+    const voice = provider.usesVoice ? request.voice : ''
+    const result = await this.cache.getOrCreate(provider, request.text, request.lang, voice)
+    if (result.ok) {
+      // Cache hits never call the provider, so only a live synthesis resets a provider's error state
+      if (!result.fromCache) onResult?.({ provider: provider.id })
+      return { path: result.path, format: provider.format }
+    }
+    if (result.error) onResult?.({ provider: provider.id, lang: request.lang, voice, text: request.text, error: result.error })
+    return undefined
   }
 
   // Priority: plugin overwrite, <dir>/<id>.json TTS, <dir>/<id>_<type>.wav, where dir is the member's scope directory
-  private async resolveMember(member: MemberView, type: string): Promise<AudioAsset | undefined> {
+  private async resolveMember(member: MemberView, type: string, onResult?: TTSObserver): Promise<AudioAsset | undefined> {
     for (const voice of this.pluginManager.voiceOverwrites) {
       const overwrittenFile = await voice.playVoice(member, type)
       if (overwrittenFile) return overwrittenFile
@@ -161,8 +182,8 @@ export class Audio {
     const request = config && this.memberRequest(config, type)
     if (!request) return wavAsset()
     // Google Cloud-only rule kept from before: its member TTS never falls back to the wav file
-    if (request.provider === GoogleCloudTTS.id) return await this.tts(request)
-    return (await this.tts(request)) ?? wavAsset()
+    if (request.provider === GoogleCloudTTS.id) return await this.tts(request, onResult)
+    return (await this.tts(request, onResult)) ?? wavAsset()
   }
 
   // Callers fire and forget, so this never rejects: a failure is logged and nothing is played
