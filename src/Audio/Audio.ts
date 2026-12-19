@@ -13,7 +13,7 @@ import type { TTSProvider } from './TTSProvider'
 const READY_TEXT = 'VoiceLog is ready.'
 const MOVED_TEXT = 'VoiceLog is moved to your channel.'
 
-export const MEMBER_EVENTS = ['join', 'left', 'switched_out', 'switched_in', 'connection_added', 'connection_removed']
+export const MEMBER_EVENTS = ['join', 'left', 'switched_out', 'switched_in', 'connection_added', 'connection_removed', 'stream_start', 'stream_end']
 
 export interface AudioOptions {
   // Provider, language and voice for the bot's own announcements
@@ -75,6 +75,10 @@ export class Audio {
     return this.cache.getOrCreate(provider, request.text, request.lang, provider.usesVoice ? request.voice : '')
   }
 
+  public systemVoice() {
+    return { provider: this.options.systemProvider, lang: this.options.systemLang, voice: this.options.systemVoice }
+  }
+
   public systemRequests(): TTSRequest[] {
     return [this.systemRequest(MOVED_TEXT), this.systemRequest(READY_TEXT)]
   }
@@ -110,11 +114,13 @@ export class Audio {
     return this.enqueue(queue, this.tts(this.systemRequest(MOVED_TEXT)))
   }
 
-  // fallback is played when the member has nothing set for type
-  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string) {
+  // fallback is played when the member has nothing set for type; fallbackTts is used when neither resolves an asset
+  public announceMember(queue: PlaybackQueue, member: MemberView, type: string, fallback?: string, fallbackTts?: TTSRequest) {
     return this.enqueue(
       queue,
-      this.resolveMember(member, type).then((asset) => asset ?? (fallback ? this.resolveMember(member, fallback) : undefined))
+      this.resolveMember(member, type)
+        .then((asset) => asset ?? (fallback ? this.resolveMember(member, fallback) : undefined))
+        .then((asset) => asset ?? (fallbackTts ? this.tts(fallbackTts) : undefined))
     )
   }
 

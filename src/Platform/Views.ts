@@ -34,6 +34,15 @@ export interface VoicePresenceChange {
   connection?: ConnectionView
 }
 
+// Screen share (Go Live) start or stop inside a voice channel
+export interface VoiceStreamChange {
+  member: MemberView
+  guildName: string
+  channel: ChannelView
+  streaming: boolean
+  connection?: ConnectionView
+}
+
 export interface MessageView {
   scope: GuildKey
   channelId: string

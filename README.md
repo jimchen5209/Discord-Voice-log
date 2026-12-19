@@ -50,6 +50,8 @@ If you are upgrading from an older version that used MongoDB, see the [MongoDB t
 <User ID>_switched_in.wav --Switched into the channel
 <User ID>_connection_added.wav --(Fluxer, optional) Opened another connection in a channel they are already in
 <User ID>_connection_removed.wav --(Fluxer, optional) Closed one connection but still has another in the channel
+<User ID>_stream_start.wav --(optional) Started streaming (screen share) in the channel
+<User ID>_stream_end.wav --(optional) Stopped streaming in the channel
 ```
 `connection_added` / `connection_removed` (as files or as the json keys below) fall back to the event that caused them (`join` / `left`, or `switched_in` / `switched_out` when the connection moved) when not set.
 or place `<User ID>.json` into `assets/discord/` folder with:
@@ -166,5 +168,7 @@ Example:
   "switched_in": "Jim switched into  the channel"
 }
 ```
+
+When a member has nothing set for an event and the server turned on `/voice fallback set enabled:true`, the bot speaks a default text (e.g. "Jim joined the channel.") with the server's fallback voice. Unset voice fields (`provider`, `voice_lang`, `voice_name`) fall back to `tts.systemVoice` from `config.json`, while `message_lang` intentionally defaults to `en_US` (independent of `/log language`) to match the default `en-US` system voice; set `message_lang` with `/voice fallback set` to change it, or run `/voice fallback reset` to clear overrides back to defaults.
 
 To add another TTS provider, see [docs/TTS_PROVIDERS.md](docs/TTS_PROVIDERS.md).
