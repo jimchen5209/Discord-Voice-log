@@ -7,6 +7,7 @@ import { EXIT_NO_RESTART } from './Shared/ExitCode'
 
 let quitting = false
 let bot: ReturnType<typeof createBot> | undefined
+let stopRetries: (() => void) | undefined
 
 const app = createApp()
 const logger = app.mainLogger
@@ -30,8 +31,10 @@ async function main() {
   bot = createBot(app)
 
   startCacheJobs(app, bot.cacheRefresh)
-  const running = await startServices(app, bot.services)
-  if (running.length === 0) {
+  const started = await startServices(app, bot.services)
+  stopRetries = started.stopRetries
+  // A Fluxer instance that will be tried again keeps the process up, even with nothing running yet
+  if (started.running.length === 0 && !started.retrying) {
     logger.fatal('No platform could start')
     process.exit(1)
   }
@@ -57,6 +60,7 @@ const stop = () => {
 
   logger.info('Shutting down...')
   quitting = true
+  stopRetries?.()
 
   const timeout = setTimeout(() => {
     logger.warn('Graceful shutdown timed out. Force quitting...')

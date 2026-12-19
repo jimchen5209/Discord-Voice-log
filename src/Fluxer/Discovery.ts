@@ -13,6 +13,10 @@ export interface FluxerEndpoints {
   voiceEnabled: boolean
 }
 
+// The origin does not lead to a usable instance (wrong address, or endpoints the token may not go to): trying again
+// does not help
+export class InstanceConfigError extends Error {}
+
 // The token only goes to the configured origin's host or a subdomain of it, over https/wss
 export function isTrustedEndpoint(endpoint: string, origin: string, protocol: 'https:' | 'wss:') {
   let url: URL
@@ -37,13 +41,20 @@ export async function discoverInstance(origin: string): Promise<FluxerEndpoints>
     signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     headers: { accept: 'application/json' }
   })
-  if (!response.ok) throw new Error(`Instance discovery ${url} answered HTTP ${response.status}`)
+  if (!response.ok) {
+    const message = `Instance discovery ${url} answered HTTP ${response.status}`
+    // 408 and 429 pass; other 4xx mean the origin is wrong
+    const lasting = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
+    throw lasting ? new InstanceConfigError(message) : new Error(message)
+  }
   const document: unknown = await response.json()
-  if (!isRecord(document) || !isRecord(document.endpoints)) throw new Error(`Instance discovery ${url} has no endpoints`)
+  if (!isRecord(document) || !isRecord(document.endpoints)) throw new InstanceConfigError(`Instance discovery ${url} has no endpoints`)
 
   const apiPublic = document.endpoints.api_public
   if (typeof apiPublic !== 'string' || !isTrustedEndpoint(apiPublic, origin, 'https:')) {
-    throw new Error(`Instance discovery ${url}: endpoints.api_public ${JSON.stringify(apiPublic)} must be an https:// URL on ${new URL(origin).hostname} or a subdomain`)
+    throw new InstanceConfigError(
+      `Instance discovery ${url}: endpoints.api_public ${JSON.stringify(apiPublic)} must be an https:// URL on ${new URL(origin).hostname} or a subdomain`
+    )
   }
   const media = document.endpoints.media
   const features = isRecord(document.features) ? document.features : {}

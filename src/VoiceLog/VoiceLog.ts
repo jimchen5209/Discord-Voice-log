@@ -97,8 +97,9 @@ export class VoiceLog {
       // The bot was moved: remember the new channel, as if it went to sleep there, unless another session of the
       // bot is in it (that one stays connected)
       if (left && entered) {
-        this._serverConfig.removeVoiceChannel(member.scope, left.channelId)
-        if (!this._voice.voiceIn(member.scope, entered.channelId)) this._serverConfig.setVoiceChannel(member.scope, entered.channelId, false)
+        const failed = (error: unknown) => this._logger.error('Failed to save the channel the bot was moved to:', error)
+        this._serverConfig.removeVoiceChannel(member.scope, left.channelId).catch(failed)
+        if (!this._voice.voiceIn(member.scope, entered.channelId)) this._serverConfig.setVoiceChannel(member.scope, entered.channelId, false).catch(failed)
       }
       return
     }

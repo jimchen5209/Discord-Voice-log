@@ -20,11 +20,12 @@ export function genNotChangedMessage(msg: string): Embed {
   }
 }
 
-export function genErrorMessage(msg: string): Embed {
+export function genErrorMessage(msg: string, fields?: Embed['fields']): Embed {
   return {
     title: 'Error',
     color: 13632027,
-    description: msg
+    description: msg,
+    ...(fields?.length ? { fields } : {})
   }
 }
 

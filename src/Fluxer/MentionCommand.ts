@@ -35,14 +35,18 @@ function parseTts(args: string[]): ParsedCommand {
   const options: Record<string, unknown> = {}
   for (const arg of args) {
     const separator = arg.indexOf('=')
-    const key = separator > 0 ? arg.slice(0, separator) : ''
+    if (separator <= 0) return { kind: 'invalid', error: `Invalid argument \`${arg}\`: expected \`key=value\`` }
+    const key = arg.slice(0, separator)
     const value = arg.slice(separator + 1)
-    if (!TTS_OPTION_NAMES.includes(key) || value === '') return { kind: 'invalid', error: `"${arg}" is not one of ${TTS_OPTION_NAMES.map((option) => `${option}=...`).join(', ')}` }
+    if (!TTS_OPTION_NAMES.includes(key)) {
+      return { kind: 'invalid', error: `Unknown option \`${key}\` (available: ${TTS_OPTION_NAMES.map((option) => `\`${option}\``).join(', ')})` }
+    }
+    if (value === '') return { kind: 'invalid', error: `Missing value for \`${key}\`` }
     if (key === TTS_OPTION.enabled) {
       const word = value.toLowerCase()
       if (TRUE_WORDS.includes(word)) options[TTS_OPTION.enabled] = true
       else if (FALSE_WORDS.includes(word)) options[TTS_OPTION.enabled] = false
-      else return { kind: 'invalid', error: `${TTS_OPTION.enabled} must be true or false, not "${value}"` }
+      else return { kind: 'invalid', error: `\`${TTS_OPTION.enabled}\` must be \`true\` or \`false\`, not \`${value}\`` }
     } else {
       options[key] = value
     }

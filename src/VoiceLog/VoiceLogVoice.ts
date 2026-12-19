@@ -87,8 +87,10 @@ export class VoiceLogVoice {
     const voice = current ?? playback.connect(guild, channelId)
     entry.voices.add(voice)
 
+    // Reusing a session that is already connecting/reconnecting allows for its reconnect delay as well
+    const timeout = playback.joinTimeoutMs + (current && !moved && current.init ? (playback.reconnectDelayMs ?? 0) : 0)
     // Not init and not ready: the session has ended
-    await waitUntil(() => voice.isReady() || !voice.init || !entry.voices.has(voice), { timeout: playback.joinTimeoutMs }).catch(() => undefined)
+    await waitUntil(() => voice.isReady() || !voice.init || !entry.voices.has(voice), { timeout }).catch(() => undefined)
     // Destroyed while connecting
     if (!entry.voices.has(voice)) return
     if (!voice.isReady()) {
