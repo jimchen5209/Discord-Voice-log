@@ -97,6 +97,28 @@ The login reuses the Grok CLI client id and is not an officially supported third
 
 The login is saved to `xai-oauth.json` next to `config.json`; delete it to sign out.
 
+If you want to use OpenRouter text to speech, set `tts.providers.openrouterTTS.apiKey` (an [OpenRouter API key](https://openrouter.ai/settings/keys)) in the config, and json content is:
+```json
+{
+  "provider": "openrouter",
+  "lang": "<language, such as en-US or auto>",
+  "voice": "<voice_name@model_id, such as eve@x-ai/grok-voice-tts-1.0>",
+  "join": "<Text when connected to the channel>",
+  "left": "<Text when left the channel>",
+  "switched_out": "<Text when switched out from the channel>",
+  "switched_in": "<Text when switched into to the channel>"
+}
+```
+The bot supports the xAI, Gemini, ElevenLabs, MiniMax and StepFun speech models on OpenRouter, for example `x-ai/grok-voice-tts-1.0`, `google/gemini-3.8-flash-tts`, `elevenlabs/eleven-flash-v2.5`, `minimax/speech-2.8-turbo` and `stepfun/stepaudio-3-tts`. Other OpenRouter speech models get a plain request: the model, the voice, the text, the audio format and the instructions when set, without a language option.
+
+- `voice` (and `voice_name` in `/voice tts`) is `voice_name@model_id`, split on the last `@`, such as `eve@x-ai/grok-voice-tts-1.0`, `Kore@google/gemini-3.8-flash-tts`, `george@elevenlabs/eleven-flash-v2.5`, `English_expressive_narrator@minimax/speech-2.8-turbo` or `lively-girl@stepfun/stepaudio-3-tts`. The [speech models API](https://openrouter.ai/api/v1/audio/speech/models) lists every model and its voices (`supported_parameters.voice`). Without an `@`, the whole string is the model and no voice is sent, as with nothing before the `@`; OpenRouter then serves the request only from a provider with a default voice and rejects it otherwise.
+- `lang` (and `voice_lang` in `/voice tts`) is sent as xAI's language option as a BCP 47 tag (`en_US` is sent as `en-US`) and as ElevenLabs' as the base code (`en-US` is sent as `en`); OpenRouter forwards only the option of the provider that serves the request. `auto` is sent to xAI only, which then detects the language from the text, and ElevenLabs detects it without the option. Gemini, MiniMax and StepFun take the language from the text or the voice (MiniMax voice names include the language, such as `English_expressive_narrator`). The server default `voice_lang` is `en-US`, so set it with `/voice tts` when the voice messages are in another language.
+- `tts.providers.openrouterTTS.instructions` in the config holds delivery instructions, such as `Speak in a calm voice.`, sent with every OpenRouter request when it is not empty. Of the supported models only Gemini takes them; requests to the others still succeed with instructions set. Put directions there, not in the text: Gemini reads the text verbatim, so directions written in it are spoken. Changing the instructions makes the bot synthesize cached texts again.
+- Some OpenRouter speech models are language models, so the text they read (such as user or channel names) can act as instructions to them: they may then say something other than the text.
+- When a request fails, the bot logs the error; for a member announcement it plays the member's wav file instead, if there is one.
+
+The first start after upgrading to config version 6.1 saves the old file as `config-<old version>.json` and exits; check `config.json` and start again.
+
 Files in the old format (`use_wave_tts` instead of `provider`) are converted by `pnpm migrate` when upgrading to [data version](docs/UPGRADING.md#data-version) 2; see the [TTS provider migration guide](docs/migration/TTS_PROVIDER_MIGRATION.md). Files added later must use `provider`; files without a usable `provider` are skipped with an error. Upgrading to data version 3 moves the files from `assets/` into `assets/discord/`; files put directly into `assets/` after that are not read (the bot logs a warning at startup).
 
 Example:
@@ -127,6 +149,17 @@ Example:
   "provider": "xai",
   "lang": "en",
   "voice": "eve",
+  "join": "Jim joined the channel",
+  "left": "Jim left the channel",
+  "switched_out": "Jim switched out from the channel",
+  "switched_in": "Jim switched into  the channel"
+}
+```
+```json
+{
+  "provider": "openrouter",
+  "lang": "en-US",
+  "voice": "eve@x-ai/grok-voice-tts-1.0",
   "join": "Jim joined the channel",
   "left": "Jim left the channel",
   "switched_out": "Jim switched out from the channel",

@@ -13,7 +13,8 @@ export function defaultTTS(): TTSConfig {
   return {
     providers: {
       googleTTS: { apiKey: '' },
-      xaiTTS: { apiKey: '' }
+      xaiTTS: { apiKey: '' },
+      openrouterTTS: { apiKey: '', instructions: '' }
     },
     systemVoice: defaultSystemVoice()
   }
