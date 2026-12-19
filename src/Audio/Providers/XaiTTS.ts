@@ -26,8 +26,16 @@ export class XaiTTS implements TTSProvider {
     const apiKey = this.apiKey()
     let token = apiKey
     const redact = (value: string) => [token, apiKey].reduce((acc, secret) => (secret ? acc.replaceAll(secret, '<redacted>') : acc), value)
+    if (!token) {
+      try {
+        token = await xaiAccessToken()
+      } catch (error) {
+        // OAuth errors name local files and CLI commands, so keep details in the log only
+        this.logger.error(`xAI TTS authentication failed: ${redact(error instanceof Error ? error.message : String(error))}`)
+        return { ok: false, error: 'xAI TTS authentication failed' }
+      }
+    }
     try {
-      token ||= await xaiAccessToken()
       const res = await fetchWithRetry('https://api.x.ai/v1/tts', {
         method: 'POST',
         // biome-ignore lint/style/useNamingConvention: HTTP header
