@@ -286,82 +286,87 @@ describe('VoiceLog CommandHandlers happy & error paths', () => {
     assert.equal(errReset.sent[0].embeds[0].title, 'Error')
   })
 
-  it('handles Join, Leave, Lang, SetVoiceLog, UnsetVoiceLog, RefreshCache, and VoiceLogCommands routing', async () => {
-    // Join: not in channel, already connected, success, failure
-    const notInCh = makeRequest('voice.join', { operatorVoiceChannels: () => [] })
-    await commandJoin(makeDeps().deps, notInCh.request)
-    assert.equal(notInCh.sent[0].embeds[0].title, 'Error')
+  it('handles Join, Leave, Lang, SetVoiceLog, UnsetVoiceLog, RefreshCache, and VoiceLogCommands routing', async (t) => {
+    await t.test('Join handles not-in-channel, already-connected, success, and failure', async () => {
+      const notInCh = makeRequest('voice.join', { operatorVoiceChannels: () => [] })
+      await commandJoin(makeDeps().deps, notInCh.request)
+      assert.equal(notInCh.sent[0].embeds[0].title, 'Error')
 
-    const already = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-1'] })
-    await commandJoin(makeDeps({ joinedChannels: ['vc-1'] }).deps, already.request)
-    assert.equal(already.sent[0].embeds[0].title, 'Nothing Changed')
+      const already = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-1'] })
+      await commandJoin(makeDeps({ joinedChannels: ['vc-1'] }).deps, already.request)
+      assert.equal(already.sent[0].embeds[0].title, 'Nothing Changed')
 
-    const joinOk = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-2'] })
-    const joinDeps = makeDeps()
-    await commandJoin(joinDeps.deps, joinOk.request)
-    assert.equal(joinOk.sent[0].embeds[0].title, 'Success')
-    assert.deepEqual(joinDeps.calls, ['join:vc-2'])
+      const joinOk = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-2'] })
+      const joinDeps = makeDeps()
+      await commandJoin(joinDeps.deps, joinOk.request)
+      assert.equal(joinOk.sent[0].embeds[0].title, 'Success')
+      assert.deepEqual(joinDeps.calls, ['join:vc-2'])
 
-    const joinFail = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-2'] })
-    await commandJoin(makeDeps({ joinShouldSucceed: false }).deps, joinFail.request)
-    assert.equal(joinFail.sent[0].embeds[0].title, 'Error')
+      const joinFail = makeRequest('voice.join', { operatorVoiceChannels: () => ['vc-2'] })
+      await commandJoin(makeDeps({ joinShouldSucceed: false }).deps, joinFail.request)
+      assert.equal(joinFail.sent[0].embeds[0].title, 'Error')
+    })
 
-    // Leave: not connected, leave operator channel, leave all when operator is elsewhere
-    const leaveEmpty = makeRequest('voice.leave')
-    await commandLeave(makeDeps({ joinedChannels: [] }).deps, leaveEmpty.request)
-    assert.equal(leaveEmpty.sent[0].embeds[0].title, 'Nothing Changed')
+    await t.test('Leave handles not-connected, operator channel, and leave-all', async () => {
+      const leaveEmpty = makeRequest('voice.leave')
+      await commandLeave(makeDeps({ joinedChannels: [] }).deps, leaveEmpty.request)
+      assert.equal(leaveEmpty.sent[0].embeds[0].title, 'Nothing Changed')
 
-    const leaveSpecific = makeDeps({ joinedChannels: ['vc-1', 'vc-2'] })
-    const leaveReq = makeRequest('voice.leave', { operatorVoiceChannels: () => ['vc-2'] })
-    await commandLeave(leaveSpecific.deps, leaveReq.request)
-    assert.deepEqual(leaveSpecific.destroyed, ['vc-2'])
-    assert.equal(leaveReq.sent[0].embeds[0].title, 'Success')
+      const leaveSpecific = makeDeps({ joinedChannels: ['vc-1', 'vc-2'] })
+      const leaveReq = makeRequest('voice.leave', { operatorVoiceChannels: () => ['vc-2'] })
+      await commandLeave(leaveSpecific.deps, leaveReq.request)
+      assert.deepEqual(leaveSpecific.destroyed, ['vc-2'])
+      assert.equal(leaveReq.sent[0].embeds[0].title, 'Success')
 
-    const leaveAll = makeDeps({ joinedChannels: ['vc-1'] })
-    await commandLeave(leaveAll.deps, makeRequest('voice.leave', { operatorVoiceChannels: () => [] }).request)
-    assert.deepEqual(leaveAll.destroyed, [undefined])
+      const leaveAll = makeDeps({ joinedChannels: ['vc-1'] })
+      await commandLeave(leaveAll.deps, makeRequest('voice.leave', { operatorVoiceChannels: () => [] }).request)
+      assert.deepEqual(leaveAll.destroyed, [undefined])
+    })
 
-    // Lang statuses
-    for (const [status, title] of [
-      [VoiceLogSetStatus.LangSuccess, 'Success'],
-      [VoiceLogSetStatus.MissingLang, 'Error'],
-      [VoiceLogSetStatus.NotChanged, 'Nothing Changed']
-    ] as const) {
-      const req = makeRequest('log.language', { options: { language: 'en_US' } })
-      await commandLang(makeDeps({ setLangStatus: status }).deps, req.request)
-      assert.equal(req.sent[0].embeds[0].title, title)
-    }
+    await t.test('Lang handles success, missing language, and unchanged statuses', async () => {
+      for (const [status, title] of [
+        [VoiceLogSetStatus.LangSuccess, 'Success'],
+        [VoiceLogSetStatus.MissingLang, 'Error'],
+        [VoiceLogSetStatus.NotChanged, 'Nothing Changed']
+      ] as const) {
+        const req = makeRequest('log.language', { options: { language: 'en_US' } })
+        await commandLang(makeDeps({ setLangStatus: status }).deps, req.request)
+        assert.equal(req.sent[0].embeds[0].title, title)
+      }
+    })
 
-    // SetVoiceLog without and with language + error path
-    const setCh = makeRequest('log.set')
-    await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.ChannelSuccess }).deps, setCh.request)
-    assert.equal(setCh.sent[0].embeds[0].title, 'Success')
+    await t.test('SetVoiceLog handles channel-only, channel+lang, missing lang, and errors', async () => {
+      const setCh = makeRequest('log.set')
+      await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.ChannelSuccess }).deps, setCh.request)
+      assert.equal(setCh.sent[0].embeds[0].title, 'Success')
 
-    const setAll = makeRequest('log.set', { options: { language: 'en_US' } })
-    await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.AllSuccess }).deps, setAll.request)
-    assert.equal(setAll.sent[0].embeds.length, 2)
+      const setAll = makeRequest('log.set', { options: { language: 'en_US' } })
+      await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.AllSuccess }).deps, setAll.request)
+      assert.equal(setAll.sent[0].embeds.length, 2)
 
-    const setMissLang = makeRequest('log.set', { options: { language: 'bad' } })
-    await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.ChannelSuccessMissingLang }).deps, setMissLang.request)
-    assert.equal(setMissLang.sent.length, 2)
-    assert.equal(setMissLang.sent[0].embeds[0].title, 'Error')
-    assert.equal(setMissLang.sent[1].embeds[0].title, 'Success')
+      const setMissLang = makeRequest('log.set', { options: { language: 'bad' } })
+      await commandSetVoiceLog(makeDeps({ setVoiceLogStatus: VoiceLogSetStatus.ChannelSuccessMissingLang }).deps, setMissLang.request)
+      assert.equal(setMissLang.sent.length, 2)
+      assert.equal(setMissLang.sent[0].embeds[0].title, 'Error')
+      assert.equal(setMissLang.sent[1].embeds[0].title, 'Success')
 
-    const setErr = makeRequest('log.set')
-    await commandSetVoiceLog(makeDeps({ setVoiceLogThrows: true }).deps, setErr.request)
-    assert.equal(setErr.sent[0].embeds[0].title, 'Error')
+      const setErr = makeRequest('log.set')
+      await commandSetVoiceLog(makeDeps({ setVoiceLogThrows: true }).deps, setErr.request)
+      assert.equal(setErr.sent[0].embeds[0].title, 'Error')
+    })
 
-    // UnsetVoiceLog & RefreshCache via VoiceLogCommands router
-    const routed = makeDeps()
-    const commands = new VoiceLogCommands(routed.deps.voiceLog, routed.deps.lang, routed.deps.audio)
-    const unsetReq = makeRequest('log.unset')
-    await commands.handle(unsetReq.request)
-    assert.equal(unsetReq.sent[0].embeds[0].title, 'Success')
+    await t.test('UnsetVoiceLog and RefreshCache route via VoiceLogCommands', async () => {
+      const routed = makeDeps()
+      const commands = new VoiceLogCommands(routed.deps.voiceLog, routed.deps.lang, routed.deps.audio)
+      const unsetReq = makeRequest('log.unset')
+      await commands.handle(unsetReq.request)
+      assert.equal(unsetReq.sent[0].embeds[0].title, 'Success')
 
-    const refreshReq = makeRequest('refresh_cache', { access: { manageMessages: false, botAdmin: true } })
-    await commandRefreshCache(routed.deps, refreshReq.request)
-    assert.equal(routed.calls.includes('unsetVoiceLog'), true)
-    assert.equal(routed.calls.includes('refreshCache'), true)
+      const refreshReq = makeRequest('refresh_cache', { access: { manageMessages: false, botAdmin: true } })
+      await commandRefreshCache(routed.deps, refreshReq.request)
+      assert.equal(routed.calls.includes('unsetVoiceLog'), true)
+      assert.equal(routed.calls.includes('refreshCache'), true)
+    })
   })
 })
 

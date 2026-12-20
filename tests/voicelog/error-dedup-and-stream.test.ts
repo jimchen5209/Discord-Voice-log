@@ -418,44 +418,47 @@ describe('Stream Notifications, Voice Fallback, AssetPaths, MessageText & VoiceL
     assert.match(forwarded, /inner text/)
   })
 
-  it('VoiceLogText updates channel/lang/TTS/fallback and enforces embed permissions; VoiceLogVoice autoLeaveChannel sleeps on 0 humans', async () => {
-    const noPerm = makeHarness({ canSendEmbeds: false })
-    await assert.rejects(() => noPerm.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1'), /Not enough permissions/)
+  it('VoiceLogText updates channel/lang/TTS/fallback and enforces embed permissions; VoiceLogVoice autoLeaveChannel sleeps on 0 humans', async (t) => {
+    await t.test('VoiceLogText enforces permissions and updates config', async () => {
+      const noPerm = makeHarness({ canSendEmbeds: false })
+      await assert.rejects(() => noPerm.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1'), /Not enough permissions/)
 
-    const humanCounts = new Map<string, number | undefined>([
-      ['vc-empty', 0],
-      ['vc-unknown', undefined],
-      ['vc-active', 2]
-    ])
-    const harness = makeHarness({ humanCounts })
+      const harness = makeHarness({})
+      assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1', 'en_US'), VoiceLogSetStatus.ChannelSuccess)
+      assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1', 'en_US'), VoiceLogSetStatus.NotChanged)
+      assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-2', 'no_SUCH'), VoiceLogSetStatus.ChannelSuccessMissingLang)
+      assert.equal(await harness.voiceLog.text.setLang(GUILD_A, 'zh_TW'), VoiceLogSetStatus.LangSuccess)
+      const tts = await harness.voiceLog.text.setVoiceMessageTTS(GUILD_A, { enabled: true })
+      assert.equal(tts.enabled, true)
+      const fb = await harness.voiceLog.text.setVoiceFallback(GUILD_A, { enabled: true, voiceName: 'v1' })
+      assert.equal(fb.enabled, true)
+      assert.equal(fb.voiceName, 'v1')
+      await harness.voiceLog.text.unsetVoiceLog(GUILD_A)
+      assert.equal(harness.configs.get(GUILD_A.guildId)?.channelID, '')
+    })
 
-    assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1', 'en_US'), VoiceLogSetStatus.ChannelSuccess)
-    assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-1', 'en_US'), VoiceLogSetStatus.NotChanged)
-    assert.equal(await harness.voiceLog.text.setVoiceLog(GUILD_A, 'ch-2', 'no_SUCH'), VoiceLogSetStatus.ChannelSuccessMissingLang)
-    assert.equal(await harness.voiceLog.text.setLang(GUILD_A, 'zh_TW'), VoiceLogSetStatus.LangSuccess)
-    const tts = await harness.voiceLog.text.setVoiceMessageTTS(GUILD_A, { enabled: true })
-    assert.equal(tts.enabled, true)
-    const fb = await harness.voiceLog.text.setVoiceFallback(GUILD_A, { enabled: true, voiceName: 'v1' })
-    assert.equal(fb.enabled, true)
-    assert.equal(fb.voiceName, 'v1')
-    await harness.voiceLog.text.unsetVoiceLog(GUILD_A)
-    assert.equal(harness.configs.get(GUILD_A.guildId)?.channelID, '')
+    await t.test('VoiceLogVoice autoLeaveChannel sleeps on 0 humans, keeps active on >0, and skips unknown', async () => {
+      const humanCounts = new Map<string, number | undefined>([
+        ['vc-empty', 0],
+        ['vc-unknown', undefined],
+        ['vc-active', 2]
+      ])
+      const harness = makeHarness({ humanCounts })
 
-    // autoLeaveChannel: sleeps when humanCount === 0 (marks asleep), skips when undefined, stays active when > 0
-    await harness.voiceLog.voice.join(GUILD_A, 'vc-empty', true)
-    assert.ok(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'))
-    assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), true)
-    const afterEmpty = await harness.voiceLog.voice.autoLeaveChannel({ scope: GUILD_A, channelId: 'vc-empty', name: 'Empty' }, undefined, GUILD_A)
-    assert.deepEqual(afterEmpty, [])
-    assert.equal(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'), undefined)
-    assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), false)
+      await harness.voiceLog.voice.join(GUILD_A, 'vc-empty', true)
+      assert.ok(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'))
+      assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), true)
+      const afterEmpty = await harness.voiceLog.voice.autoLeaveChannel({ scope: GUILD_A, channelId: 'vc-empty', name: 'Empty' }, undefined, GUILD_A)
+      assert.deepEqual(afterEmpty, [])
+      assert.equal(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'), undefined)
+      assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), false)
 
-    await harness.voiceLog.voice.join(GUILD_A, 'vc-active', true)
-    const afterActive = await harness.voiceLog.voice.autoLeaveChannel(undefined, { scope: GUILD_A, channelId: 'vc-active', name: 'Active' }, GUILD_A)
-    assert.deepEqual(afterActive, ['vc-active'])
+      await harness.voiceLog.voice.join(GUILD_A, 'vc-active', true)
+      const afterActive = await harness.voiceLog.voice.autoLeaveChannel(undefined, { scope: GUILD_A, channelId: 'vc-active', name: 'Active' }, GUILD_A)
+      assert.deepEqual(afterActive, ['vc-active'])
 
-    // Unknown member count does not join or leave
-    const afterUnknown = await harness.voiceLog.voice.autoLeaveChannel(undefined, { scope: GUILD_A, channelId: 'vc-unknown', name: 'Unknown' }, GUILD_A)
-    assert.deepEqual(afterUnknown, [])
+      const afterUnknown = await harness.voiceLog.voice.autoLeaveChannel(undefined, { scope: GUILD_A, channelId: 'vc-unknown', name: 'Unknown' }, GUILD_A)
+      assert.deepEqual(afterUnknown, [])
+    })
   })
 })

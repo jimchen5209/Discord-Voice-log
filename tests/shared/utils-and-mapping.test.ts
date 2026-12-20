@@ -98,7 +98,9 @@ describe('PlaybackQueue', () => {
 })
 
 describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
-  it('validates HTTPS origins and Fluxer platform configurations', () => {
+  it('validates HTTPS origins, Fluxer platform configurations, and guildKeyString scope formatting', () => {
+    assert.equal(guildKeyString({ platform: 'discord', instanceId: 'discord', guildId: '123' }), 'discord:discord:123')
+    assert.equal(guildKeyString({ platform: 'fluxer', instanceId: 'main', guildId: '123' }), 'fluxer:main:123')
     assert.equal(isHttpsOrigin('https://fluxer.app'), true)
     assert.equal(isHttpsOrigin('http://fluxer.app'), false)
     assert.equal(isHttpsOrigin('not-a-url'), false)
@@ -158,11 +160,6 @@ describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
       await assert.rejects(() => writeAtomic(missingParent, 'boom'))
       assert.equal(existsSync(missingParent), false)
     })
-  })
-
-  it('guildKeyString formats composite platform:instanceId:guildId keys', () => {
-    assert.equal(guildKeyString({ platform: 'discord', instanceId: 'discord', guildId: '123' }), 'discord:discord:123')
-    assert.equal(guildKeyString({ platform: 'fluxer', instanceId: 'main', guildId: '123' }), 'fluxer:main:123')
   })
 })
 
