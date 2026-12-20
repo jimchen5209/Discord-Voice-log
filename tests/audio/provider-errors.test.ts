@@ -212,6 +212,55 @@ describe('TTS Providers & Secret Redaction', () => {
       const netErr = await provider.synthesize('hi', 'en', '', new AbortController().signal)
       assert.equal(netErr.ok, false)
       assert.match(netErr.error, /request failed: socket hang up/)
+
+      // Exercise decode + linear interpolation to 48kHz stereo s16le and verify reset() runs in finally on success & error
+      const realDecoder = (provider as unknown as { mp3Decoder?: { ready: Promise<void>; free: () => Promise<void> } }).mp3Decoder
+      let resetCalls = 0
+      let shouldThrow = false
+      let decodedSamples = new Float32Array([0.5, -0.5])
+      ;(provider as unknown as { mp3Decoder: unknown }).mp3Decoder = {
+        ready: Promise.resolve(),
+        decode: async () => {
+          if (shouldThrow) throw new Error('corrupt mp3')
+          return { channelData: [decodedSamples], sampleRate: 24000 }
+        },
+        reset: async () => {
+          resetCalls++
+        }
+      }
+      try {
+        restoreFetch()
+        restoreFetch = stubFetch(async () => new Response(new Uint8Array([0xff, 0xfb]), { status: 200 }))
+        const ok = await provider.synthesize('hello', 'en', '', new AbortController().signal)
+        assert.equal(ok.ok, true)
+        assert.equal(resetCalls, 1)
+        if (ok.ok) {
+          const pcm = new Int16Array(ok.audio.buffer, ok.audio.byteOffset, ok.audio.byteLength / 2)
+          const i0 = 0.5 * 0x7fff
+          const i1 = -0.5 * 0x8000
+          const mid0 = Math.round((0 + i0) / 2)
+          const end0 = Math.round(i0)
+          const mid1 = Math.round((i0 + i1) / 2) || 0
+          const end1 = Math.round(i1)
+          assert.deepEqual([...pcm], [mid0, mid0, end0, end0, mid1, mid1, end1, end1])
+        }
+
+        // Empty decoded channelData yields 0-byte audio (rejected downstream by AudioCache)
+        decodedSamples = new Float32Array(0)
+        const emptyAudio = await provider.synthesize('empty', 'en', '', new AbortController().signal)
+        assert.equal(emptyAudio.ok, true)
+        if (emptyAudio.ok) assert.equal(emptyAudio.audio.byteLength, 0)
+        assert.equal(resetCalls, 2)
+
+        // Decode error still triggers reset() in finally and returns structured failure
+        shouldThrow = true
+        const decodeFail = await provider.synthesize('bad', 'en', '', new AbortController().signal)
+        assert.equal(decodeFail.ok, false)
+        assert.match(decodeFail.error, /corrupt mp3/)
+        assert.equal(resetCalls, 3)
+      } finally {
+        ;(provider as unknown as { mp3Decoder: unknown }).mp3Decoder = realDecoder
+      }
     } finally {
       // Release the MPEGDecoderWebWorker so the Node process can exit cleanly
       const decoder = (provider as unknown as { mp3Decoder?: { ready: Promise<void>; free: () => Promise<void> } }).mp3Decoder
