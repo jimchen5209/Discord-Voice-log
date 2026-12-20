@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { AudioCache } from '../../src/Audio/AudioCache'
 import { languageOptions, OpenRouterTTS } from '../../src/Audio/Providers/OpenRouterTTS'
-import { makeTempDir, removeTempDir, silentLogger, stubFetch } from '../helpers'
+import { silentLogger, stubFetch, withTempDir } from '../helpers'
 
 const signal = new AbortController().signal
 
@@ -17,15 +17,10 @@ function pcmResponse(samples: Int16Array, rate = 48000, channels = 2): Response 
 
 describe('OpenRouterTTS', () => {
   let restoreFetch: (() => void) | undefined
-  let tempDir: string | undefined
 
   afterEach(() => {
     restoreFetch?.()
     restoreFetch = undefined
-    if (tempDir) {
-      removeTempDir(tempDir)
-      tempDir = undefined
-    }
   })
 
   it('reports unavailableReason when apiKey is empty and available when set', () => {
@@ -107,21 +102,22 @@ describe('OpenRouterTTS', () => {
     assert.equal(provider.cacheSalt(), 'calm')
 
     restoreFetch = stubFetch(async () => pcmResponse(new Int16Array([1, 2, 3, 4])))
-    tempDir = makeTempDir()
-    const cache = new AudioCache({ dir: tempDir, logger: silentLogger() })
+    await withTempDir(async (tempDir) => {
+      const cache = new AudioCache({ dir: tempDir, logger: silentLogger() })
 
-    const p1 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m1')
-    const p2 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m2')
-    const p3 = await cache.getOrCreate(provider, 'hello', 'ja', 'alloy@m1')
-    instructions = 'excited'
-    assert.equal(provider.cacheSalt(), 'excited')
-    const p4 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m1')
+      const p1 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m1')
+      const p2 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m2')
+      const p3 = await cache.getOrCreate(provider, 'hello', 'ja', 'alloy@m1')
+      instructions = 'excited'
+      assert.equal(provider.cacheSalt(), 'excited')
+      const p4 = await cache.getOrCreate(provider, 'hello', 'en-US', 'alloy@m1')
 
-    assert.equal(p1.ok && p2.ok && p3.ok && p4.ok, true)
-    if (p1.ok && p2.ok && p3.ok && p4.ok) {
-      const uniquePaths = new Set([p1.path, p2.path, p3.path, p4.path])
-      assert.equal(uniquePaths.size, 4)
-    }
+      assert.equal(p1.ok && p2.ok && p3.ok && p4.ok, true)
+      if (p1.ok && p2.ok && p3.ok && p4.ok) {
+        const uniquePaths = new Set([p1.path, p2.path, p3.path, p4.path])
+        assert.equal(uniquePaths.size, 4)
+      }
+    })
   })
 
   it('falls back from pcm to mp3 on format-related 400 and remembers mp3-only mode for subsequent requests', async () => {
@@ -283,7 +279,33 @@ describe('OpenRouterTTS', () => {
     assert.equal(partialRes.ok, false)
     assert.match(partialRes.error, /partial pcm frame/)
 
-    // 6. Unsupported content-type
+    // 6. audio/mpeg decoding: converts float32 channels to 48kHz stereo s16 PCM and rejects empty decoded output
+    let decoded: { channelData: Float32Array[]; sampleRate: number } = {
+      channelData: [new Float32Array([1.5, -1.5]), new Float32Array([0.5, -0.5])],
+      sampleRate: 48000
+    }
+    ;(provider as unknown as { decode: (mp3: Uint8Array) => Promise<typeof decoded> }).decode = async () => decoded
+    restoreFetch()
+    restoreFetch = stubFetch(
+      async () =>
+        new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
+          status: 200,
+          headers: { 'content-type': 'audio/mpeg' }
+        })
+    )
+    const mpegOk = await provider.synthesize('hi', 'en', 'v@m', signal)
+    assert.equal(mpegOk.ok, true)
+    if (mpegOk.ok) {
+      const samples = new Int16Array(mpegOk.audio.buffer, mpegOk.audio.byteOffset, mpegOk.audio.byteLength / 2)
+      assert.deepEqual([...samples], [0x7fff, Math.trunc(0.5 * 0x7fff), -0x8000, -0x4000])
+    }
+
+    decoded = { channelData: [new Float32Array(0)], sampleRate: 48000 }
+    const mpegEmpty = await provider.synthesize('hi', 'en', 'v@m', signal)
+    assert.equal(mpegEmpty.ok, false)
+    assert.match(mpegEmpty.error, /mp3 decoded to no audio/)
+
+    // 7. Unsupported content-type
     restoreFetch()
     restoreFetch = stubFetch(
       async () =>
