@@ -68,7 +68,7 @@ export function parseMessage(logger: Logger<ILogObj>, message: MessageView, isCo
   }
 
   // Emoji
-  content = content.replace(/<a?:([a-zA-Z0-9_]+):\d+>/g, vsprintf(i18n.get(lang).display.voice_tts.message_emoji, ['$1']))
+  content = content.replace(/<a?:([a-zA-Z0-9_]+):\d+>/g, ` ${vsprintf(i18n.get(lang).display.voice_tts.message_emoji, ['$1'])} `)
 
   if (message.channelMentions.length > 0) {
     // Mention Channel
@@ -79,7 +79,7 @@ export function parseMessage(logger: Logger<ILogObj>, message: MessageView, isCo
       } else {
         channelText = i18n.get(lang).display.voice_tts.message_channel_mention_unknown
       }
-      content = content.replace(`<#${channel.id}>`, channelText)
+      content = content.replace(`<#${channel.id}>`, ` ${channelText} `)
     }
   }
 
@@ -93,7 +93,7 @@ export function parseMessage(logger: Logger<ILogObj>, message: MessageView, isCo
       } else {
         roleText = i18n.get(lang).display.voice_tts.message_role_mention_unknown
       }
-      content = content.replace(`<@&${role.id}>`, roleText)
+      content = content.replace(`<@&${role.id}>`, ` ${roleText} `)
     }
   }
 
@@ -106,11 +106,11 @@ export function parseMessage(logger: Logger<ILogObj>, message: MessageView, isCo
 
   if (message.streamRequest) {
     // Stream Request
-    content = vsprintf(i18n.get(lang).display.voice_tts.stream_request, [content, message.streamRequest.name])
+    content = vsprintf(i18n.get(lang).display.voice_tts.stream_request, [content.trim(), message.streamRequest.name])
   }
 
   // Url
-  content = content.replace(/https?:\/\/(www\.)?([^/\s]+)(\/[^\s]*)?/g, vsprintf(i18n.get(lang).display.voice_tts.message_link, ['$2']))
+  content = content.replace(/https?:\/\/(www\.)?([^/\s]+)(\/[^\s]*)?/g, ` ${vsprintf(i18n.get(lang).display.voice_tts.message_link, ['$2'])} `)
 
-  return content
+  return content.replace(/ +/g, ' ').trim()
 }

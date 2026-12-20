@@ -224,20 +224,19 @@ describe('Stream Notifications, Voice Fallback, AssetPaths, MessageText & VoiceL
     assert.equal(parseMessage(silentLogger(), { ...base, fromSelf: true }, false, 'en_US', lang), '')
 
     const parsed = parseMessage(silentLogger(), base, false, 'en_US', lang)
-    assert.match(parsed, /Alice/)
-    assert.match(parsed, /@Bob/)
-    assert.match(parsed, /general/)
-    assert.match(parsed, /Mods/)
-    assert.match(parsed, /wave/)
-    assert.match(parsed, /example\.com/)
+    assert.equal(parsed, 'Alice says: Hi @Bob in #Channel general for @Role Mods Emoji wave Link example.com')
+
+    const adjacent = parseMessage(silentLogger(), { ...base, content: '看<#c1>找<@&r1>發<:wave:123>點https://example.com/path' }, true, 'zh_TW', lang)
+    assert.equal(adjacent, '看 #頻道 general 找 @身分組 Mods 發 表情符號 wave 點 連結 example.com')
+
+    const emojiStream = parseMessage(silentLogger(), { ...base, content: '<:wave:123>', streamRequest: { name: 'Game' } }, false, 'en_US', lang)
+    assert.equal(emojiStream, 'Alice says: Emoji wave, please stream Game.')
 
     const continuous = parseMessage(silentLogger(), { ...base, content: 'second line' }, true, 'en_US', lang)
     assert.equal(continuous, 'second line')
 
     const rich = parseMessage(silentLogger(), { ...base, content: 'look', attachmentCount: 2, stickerNames: ['cat'], streamRequest: { name: 'Game' } }, false, 'en_US', lang)
-    assert.match(rich, /2/)
-    assert.match(rich, /cat/)
-    assert.match(rich, /Game/)
+    assert.equal(rich, 'Alice sent 2 attachments, Sticker cat, and text content: look, please stream Game.')
 
     const poll = parseMessage(silentLogger(), { ...base, content: '', hasPoll: true }, false, 'en_US', lang)
     assert.match(poll, /poll/i)
