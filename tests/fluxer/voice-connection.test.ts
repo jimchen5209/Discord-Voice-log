@@ -10,7 +10,7 @@ import { FluxerVoiceManager } from '../../src/Fluxer/Voice/Connection'
 import type { LiveKitSession } from '../../src/Fluxer/Voice/LiveKitSession'
 import { FluxerVoicePlayback } from '../../src/Fluxer/Voice/Playback'
 import type { GuildKey } from '../../src/Platform/Scope'
-import { mockSleep, silentLogger, withTempDir } from '../helpers'
+import { makeOggPage, mockSleep, silentLogger, withTempDir } from '../helpers'
 
 const GUILD: GuildKey = { platform: 'fluxer', instanceId: 'main', guildId: '100000000000000001' }
 
@@ -54,25 +54,6 @@ function makeFakeClient() {
     }
   })
   return { client: client as unknown as Client & EventEmitter, gatewayPayloads }
-}
-
-function makeOggPage(segments: Buffer[]): Buffer {
-  const lacing: number[] = []
-  for (const seg of segments) {
-    let remaining = seg.length
-    while (remaining >= 255) {
-      lacing.push(255)
-      remaining -= 255
-    }
-    lacing.push(remaining)
-  }
-  const header = Buffer.alloc(27 + lacing.length)
-  header.write('OggS', 0, 'ascii')
-  header[26] = lacing.length
-  lacing.forEach((value, idx) => {
-    header[27 + idx] = value
-  })
-  return Buffer.concat([header, ...segments])
 }
 
 describe('FluxerVoiceManager & FluxerVoice', () => {
@@ -235,20 +216,41 @@ describe('FluxerVoiceManager & FluxerVoice', () => {
       assert.equal(sessions[2].token, 'tok-refreshed')
       assert.equal(voice.isReady(), true)
 
+      // Fatal loss closes immediately without reconnecting or sending gateway leave
+      const leavesBeforeFatal = gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-ok' && p.payload.d.channel_id === null).length
+      sessions[2].emit('lost', true, 'PARTICIPANT_REMOVED')
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(voice.isReady(), false)
+      assert.equal(sessions.length, 3)
+      assert.equal(gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-ok' && p.payload.d.channel_id === null).length, leavesBeforeFatal)
+
       // Removed by moderator via VoiceStateUpdate (channel_id: null) closes without sending leave
-      const leavesBefore = gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-ok' && p.payload.d.channel_id === null).length
+      const modVoice = manager.createSession(GUILD, 'vc-mod')
+      client.emit(Events.VoiceServerUpdate, {
+        // biome-ignore lint/style/useNamingConvention: Fluxer event fields
+        guild_id: GUILD.guildId,
+        // biome-ignore lint/style/useNamingConvention: Fluxer event fields
+        connection_id: 'conn-mod',
+        // biome-ignore lint/style/useNamingConvention: Fluxer event fields
+        channel_id: 'vc-mod',
+        endpoint: 'wss://voice.fluxer.com',
+        token: 'tok-mod'
+      })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(modVoice.isReady(), true)
+      const leavesBefore = gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-mod' && p.payload.d.channel_id === null).length
       client.emit(Events.VoiceStateUpdate, {
         // biome-ignore lint/style/useNamingConvention: Fluxer event fields
         guild_id: GUILD.guildId,
         // biome-ignore lint/style/useNamingConvention: Fluxer event fields
         user_id: 'bot-1',
         // biome-ignore lint/style/useNamingConvention: Fluxer event fields
-        connection_id: 'conn-ok',
+        connection_id: 'conn-mod',
         // biome-ignore lint/style/useNamingConvention: Fluxer event fields
         channel_id: null
       })
-      assert.equal(voice.isReady(), false)
-      const leavesAfter = gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-ok' && p.payload.d.channel_id === null).length
+      assert.equal(modVoice.isReady(), false)
+      const leavesAfter = gatewayPayloads.filter((p) => p.payload.d.connection_id === 'conn-mod' && p.payload.d.channel_id === null).length
       assert.equal(leavesAfter, leavesBefore)
     } finally {
       manager.dispose()
@@ -282,12 +284,15 @@ describe('FluxerVoicePlayback', () => {
     assert.equal(playback.humanCount({ scope: GUILD, channelId: 'vc-1' }), 2)
 
     const session = playback.connect(GUILD, 'vc-1')
-    assert.equal(session.channelId, 'vc-1')
-    assert.equal(
-      gatewayPayloads.some((p) => p.payload.d.channel_id === 'vc-1'),
-      true
-    )
-    playback.dispose()
+    try {
+      assert.equal(session.channelId, 'vc-1')
+      assert.equal(
+        gatewayPayloads.some((p) => p.payload.d.channel_id === 'vc-1'),
+        true
+      )
+    } finally {
+      playback.dispose()
+    }
     assert.equal(session.isReady(), false)
   })
 })

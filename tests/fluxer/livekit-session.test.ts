@@ -29,13 +29,11 @@ interface FakePeer {
   senders: { track: unknown }[]
   dataChannel?: { readyState: string; onopen?: () => void; sent: Buffer[]; send(data: Buffer): void }
   stateListeners: ((state: string) => void)[]
-  iceListeners: ((candidate: { toJSON(): object }) => void)[]
   remoteDescriptions: { type: string; sdp: string }[]
   iceCandidates: unknown[]
   localDescription?: { type: string; sdp: string }
   closed: boolean
   emitState(state: string): void
-  emitIce(candidate: object): void
   addTrack(track: unknown): void
   removeTrack(sender: { track: unknown }): void
   getSenders(): { track: unknown }[]
@@ -46,7 +44,6 @@ interface FakePeer {
   setRemoteDescription(desc: { type: string; sdp: string }): Promise<void>
   addIceCandidate(candidate: unknown): Promise<void>
   connectionStateChange: { subscribe(fn: (state: string) => void): { unSubscribe(): void } }
-  onIceCandidate: { subscribe(fn: (c: { toJSON(): object }) => void): { unSubscribe(): void } }
   close(): Promise<void>
 }
 
@@ -54,15 +51,11 @@ function makeFakePeer(): FakePeer {
   const peer: FakePeer = {
     senders: [],
     stateListeners: [],
-    iceListeners: [],
     remoteDescriptions: [],
     iceCandidates: [],
     closed: false,
     emitState(state) {
       for (const fn of [...peer.stateListeners]) fn(state)
-    },
-    emitIce(candidate) {
-      for (const fn of [...peer.iceListeners]) fn({ toJSON: () => candidate })
     },
     addTrack(track) {
       peer.senders.push({ track })
@@ -107,17 +100,6 @@ function makeFakePeer(): FakePeer {
           unSubscribe() {
             const idx = peer.stateListeners.indexOf(fn)
             if (idx >= 0) peer.stateListeners.splice(idx, 1)
-          }
-        }
-      }
-    },
-    onIceCandidate: {
-      subscribe(fn) {
-        peer.iceListeners.push(fn)
-        return {
-          unSubscribe() {
-            const idx = peer.iceListeners.indexOf(fn)
-            if (idx >= 0) peer.iceListeners.splice(idx, 1)
           }
         }
       }
@@ -180,14 +162,17 @@ describe('LiveKitSession URL helpers & protobuf signaling', () => {
         const session = new LiveKitSession(endpoint, 'tok-secret', silentLogger())
         const lostEvents: Array<{ fatal: boolean; reason: string }> = []
         session.on('lost', (fatal: boolean, reason: string) => lostEvents.push({ fatal, reason }))
-        await assert.rejects(
-          () => session.open(),
-          (err: unknown) => err === ERR_SESSION_LOST
-        )
-        assert.equal(lostEvents.length, 1)
-        assert.equal(lostEvents[0].fatal, false)
-        assert.match(lostEvents[0].reason, /1011/)
-        session.close(false)
+        try {
+          await assert.rejects(
+            () => session.open(),
+            (err: unknown) => err === ERR_SESSION_LOST
+          )
+          assert.equal(lostEvents.length, 1)
+          assert.equal(lostEvents[0].fatal, false)
+          assert.match(lostEvents[0].reason, /1011/)
+        } finally {
+          session.close(false)
+        }
       }
     )
   })
@@ -224,15 +209,10 @@ describe('LiveKitSession URL helpers & protobuf signaling', () => {
       async (endpoint) => {
         const peers: FakePeer[] = []
         const session = new LiveKitSession(endpoint, 'initial-secret-token', silentLogger())
-        ;(session as unknown as { createPeer: (cfg: unknown, target: SignalTarget) => FakePeer }).createPeer = (_cfg, target) => {
+        let closed = false
+        ;(session as unknown as { createPeer: (cfg: unknown, target: SignalTarget) => FakePeer }).createPeer = () => {
           const peer = makeFakePeer()
           peers.push(peer)
-          peer.onIceCandidate.subscribe((candidate) => {
-            ;(session as unknown as { send: (m: SignalRequest['message']) => void }).send({
-              case: 'trickle',
-              value: new TrickleRequest({ candidateInit: JSON.stringify(candidate.toJSON()), target })
-            })
-          })
           return peer
         }
 
@@ -241,92 +221,97 @@ describe('LiveKitSession URL helpers & protobuf signaling', () => {
         session.on('token', (tok: string) => tokens.push(tok))
         session.on('lost', (fatal: boolean, reason: string) => lostEvents.push({ fatal, reason }))
 
-        const opening = session.open()
-        // Wait until publisher peer is created and offer is sent, then mark publisher connected
-        for (let i = 0; i < 50 && !receivedRequests.some((m) => m.case === 'offer'); i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-        assert.match(connectedUrl, /\/rtc\?/)
-        const [pub, sub] = peers
-        pub.dataChannel?.onopen?.()
-        assert.equal(pub.dataChannel?.sent.length, 1)
-        pub.emitState('connected')
-        await opening
+        try {
+          const opening = session.open()
+          // Wait until publisher peer is created and offer is sent, then mark publisher connected
+          for (let i = 0; i < 50 && !receivedRequests.some((m) => m.case === 'offer'); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          assert.match(connectedUrl, /\/rtc\?/)
+          const [pub, sub] = peers
+          pub.dataChannel?.onopen?.()
+          assert.equal(pub.dataChannel?.sent.length, 1)
+          pub.emitState('connected')
+          await opening
 
-        // Exercise trackSubscribed -> heard = true
-        assert.ok(serverWs)
-        sendSignal(serverWs, { case: 'trackSubscribed', value: new TrackSubscribed({ trackSid: 'TR_1' }) })
-        // Exercise server answer, offer (subscriber), trickle, and refreshToken
-        sendSignal(serverWs, { case: 'answer', value: new SessionDescription({ type: 'answer', sdp: 'v=0\r\no=srv-answer\r\n', id: 1 }) })
-        sendSignal(serverWs, { case: 'offer', value: new SessionDescription({ type: 'offer', sdp: 'v=0\r\no=srv-offer\r\n', id: 2 }) })
-        sendSignal(serverWs, { case: 'trickle', value: new TrickleRequest({ candidateInit: JSON.stringify({ candidate: 'cand-1' }), target: SignalTarget.PUBLISHER }) })
-        sendSignal(serverWs, { case: 'refreshToken', value: 'refreshed-secret-token' })
-        // Server mute lifted -> sends mute: false
-        sendSignal(serverWs, {
-          case: 'update',
-          value: new ParticipantUpdate({
-            participants: [
-              new ParticipantInfo({
-                identity: 'bot-identity',
-                attributes: {},
-                tracks: [new TrackInfo({ sid: 'TR_1', muted: true })]
-              })
-            ]
+          // Exercise trackSubscribed -> heard = true
+          assert.ok(serverWs)
+          sendSignal(serverWs, { case: 'trackSubscribed', value: new TrackSubscribed({ trackSid: 'TR_1' }) })
+          // Exercise server answer, offer (subscriber), trickle, and refreshToken
+          sendSignal(serverWs, { case: 'answer', value: new SessionDescription({ type: 'answer', sdp: 'v=0\r\no=srv-answer\r\n', id: 1 }) })
+          sendSignal(serverWs, { case: 'offer', value: new SessionDescription({ type: 'offer', sdp: 'v=0\r\no=srv-offer\r\n', id: 2 }) })
+          sendSignal(serverWs, { case: 'trickle', value: new TrickleRequest({ candidateInit: JSON.stringify({ candidate: 'cand-1' }), target: SignalTarget.PUBLISHER }) })
+          sendSignal(serverWs, { case: 'refreshToken', value: 'refreshed-secret-token' })
+          // Server mute lifted -> sends mute: false
+          sendSignal(serverWs, {
+            case: 'update',
+            value: new ParticipantUpdate({
+              participants: [
+                new ParticipantInfo({
+                  identity: 'bot-identity',
+                  attributes: {},
+                  tracks: [new TrackInfo({ sid: 'TR_1', muted: true })]
+                })
+              ]
+            })
           })
-        })
-        // Track unpublished + permission restored -> republish creates TR_2
-        sendSignal(serverWs, { case: 'trackUnpublished', value: new TrackUnpublishedResponse({ trackSid: 'TR_1' }) })
-        sendSignal(serverWs, {
-          case: 'update',
-          value: new ParticipantUpdate({
-            participants: [
-              new ParticipantInfo({
-                identity: 'bot-identity',
-                permission: new ParticipantPermission({ canPublish: true, canPublishSources: [TrackSource.MICROPHONE] })
-              })
-            ]
+          // Track unpublished + permission restored -> republish creates TR_2
+          sendSignal(serverWs, { case: 'trackUnpublished', value: new TrackUnpublishedResponse({ trackSid: 'TR_1' }) })
+          sendSignal(serverWs, {
+            case: 'update',
+            value: new ParticipantUpdate({
+              participants: [
+                new ParticipantInfo({
+                  identity: 'bot-identity',
+                  permission: new ParticipantPermission({ canPublish: true, canPublishSources: [TrackSource.MICROPHONE] })
+                })
+              ]
+            })
           })
-        })
 
-        for (let i = 0; i < 50 && trackCount < 2; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-        assert.equal(session.heard, false) // reset on trackUnpublished
-        assert.equal(pub.remoteDescriptions[0]?.type, 'answer')
-        assert.equal(sub.remoteDescriptions[0]?.type, 'offer')
-        assert.equal(pub.iceCandidates.length, 1)
-        assert.deepEqual(tokens, ['refreshed-secret-token'])
-        assert.equal(
-          receivedRequests.some((m) => m.case === 'answer'),
-          true
-        )
-        assert.equal(
-          receivedRequests.some((m) => m.case === 'mute' && m.value.muted === false),
-          true
-        )
-        assert.equal(trackCount, 2)
-        // Resolve TR_2's trackSubscribed wait so its 20s STEP_TIMEOUT_MS timer clears before close(true)
-        sendSignal(serverWs, { case: 'trackSubscribed', value: new TrackSubscribed({ trackSid: 'TR_2' }) })
-        for (let i = 0; i < 50 && !session.heard; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-        assert.equal(session.heard, true)
+          for (let i = 0; i < 50 && trackCount < 2; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          assert.equal(session.heard, false) // reset on trackUnpublished
+          assert.equal(pub.remoteDescriptions[0]?.type, 'answer')
+          assert.equal(sub.remoteDescriptions[0]?.type, 'offer')
+          assert.equal(pub.iceCandidates.length, 1)
+          assert.deepEqual(tokens, ['refreshed-secret-token'])
+          assert.equal(
+            receivedRequests.some((m) => m.case === 'answer'),
+            true
+          )
+          assert.equal(
+            receivedRequests.some((m) => m.case === 'mute' && m.value.muted === false),
+            true
+          )
+          assert.equal(trackCount, 2)
+          // Resolve TR_2's trackSubscribed wait so its 20s STEP_TIMEOUT_MS timer clears before close(true)
+          sendSignal(serverWs, { case: 'trackSubscribed', value: new TrackSubscribed({ trackSid: 'TR_2' }) })
+          for (let i = 0; i < 50 && !session.heard; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          assert.equal(session.heard, true)
 
-        // write() forwards RTP packet without throwing
-        session.write(new RtpPacket(new RtpHeader({ payloadType: 111, sequenceNumber: 1, timestamp: 960 }), Buffer.from([0xf8, 0xff, 0xfe])))
+          // write() forwards RTP packet without throwing
+          session.write(new RtpPacket(new RtpHeader({ payloadType: 111, sequenceNumber: 1, timestamp: 960 }), Buffer.from([0xf8, 0xff, 0xfe])))
 
-        // close(true) sends LeaveRequest and does NOT emit 'lost'
-        session.close(true)
-        for (let i = 0; i < 50 && !receivedRequests.some((m) => m.case === 'leave'); i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10))
+          // close(true) sends LeaveRequest and does NOT emit 'lost'
+          closed = true
+          session.close(true)
+          for (let i = 0; i < 50 && !receivedRequests.some((m) => m.case === 'leave'); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          }
+          assert.equal(
+            receivedRequests.some((m) => m.case === 'leave'),
+            true
+          )
+          assert.equal(lostEvents.length, 0)
+          assert.equal(pub.closed, true)
+          assert.equal(sub.closed, true)
+        } finally {
+          if (!closed) session.close(false)
         }
-        assert.equal(
-          receivedRequests.some((m) => m.case === 'leave'),
-          true
-        )
-        assert.equal(lostEvents.length, 0)
-        assert.equal(pub.closed, true)
-        assert.equal(sub.closed, true)
       }
     )
   })
