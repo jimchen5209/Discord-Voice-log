@@ -24,7 +24,7 @@
   },
   "keywords": [],
   "dependencies": {
-    "@fluxerjs/core": "3.3.0",
+    "@fluxerjs/core": "3.4.0",
     "@livekit/protocol": "1.56.0",
     "@prisma/adapter-better-sqlite3": "^7.10.0",
     "@prisma/client": "^7.10.0",

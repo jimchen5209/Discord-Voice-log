@@ -199,8 +199,8 @@ importers:
   .:
     dependencies:
       '@fluxerjs/core':
-        specifier: 3.3.0
-        version: 3.3.0
+        specifier: 3.4.0
+        version: 3.4.0
       '@livekit/protocol':
         specifier: 1.56.0
         version: 1.56.0
@@ -498,44 +498,32 @@ packages:
   '@eshaz/web-worker@1.2.2':
     resolution: {integrity: sha512-WxXiHFmD9u/owrzempiDlBB1ZYqiLnm9s6aPc8AlFQalq2tKmqdmMr9GXOupDgzXtqnBipj8Un0gkIm7Sjf8mw==}
 
-  '@fluxerjs/builders@3.0.0':
-    resolution: {integrity: sha512-UIRI3J9ydf7JXsbMMmREiZu3M2NTLVYnyP3g0MpLbOyftwBtr7B03tMKK+FetzwPQOFwvZgmG72hgOg08AQ83g==}
+  '@fluxerjs/builders@3.4.0':
+    resolution: {integrity: sha512-/viv8swdCAhajqE+GBiQiaoYCFs0WNx1TUaJlqdmx5gAxmIGSok9htJUPLODaq4RsIpZIROuHh9SPuBir2aovw==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/collection@3.0.0':
-    resolution: {integrity: sha512-IUdngO5ymv89iDnXTz+E+U8lmNH5DMOOmZ9StBCjFAQ8wAvXLo9fceN2xjlLlACeNgw+sueFSoJV6x3h1Zs2Ug==}
+  '@fluxerjs/collection@3.4.0':
+    resolution: {integrity: sha512-qU9Yf0whoh6L4g3mV3NCyl2f9WBZeRMKP7wMeg3kk9sFsLvHTe6yvDXGjxjxD0zB/S1iobCtbQXiVxZHDE5Fhg==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/core@3.3.0':
-    resolution: {integrity: sha512-A+MGadnTz6mQp5fV3RvwA8ndgWmIR4vc7j+pyeTJKN1eDEKYcA9/VTHTXKnHzo6r1MrVCdkE24dIaK3O8hoxRA==}
+  '@fluxerjs/core@3.4.0':
+    resolution: {integrity: sha512-64RYaJ02KMWjfTMbd7ykdn7UzeSlQThCrjnqngEX6Y0Ga7j+pd+jSwDcXt3yOXAOGh00gHmWp66ZKNCJZqQAmg==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/rest@3.1.0':
-    resolution: {integrity: sha512-JHnrHLwuhoEze/F3ZwYf7quS8tJAyRi8GwHc3xB4jnc1GZdK/9ZPbNkQVpXdl4CbiaO2bmlvfboiyHviZIWc0w==}
+  '@fluxerjs/rest@3.4.0':
+    resolution: {integrity: sha512-9P2WyYeAqXz25tMJEruybtTnK5XlGAXQ+2PH26KE7+O5lYoK8oI1tiqqKAP3povElnMHMwGGwFKgZdssdr+oHA==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/types@3.0.0':
-    resolution: {integrity: sha512-VfCtBExMq5bZ+WC8E2oc96tfj6XRKePhRKjPJtcIc1AW+V6/+d3w/C9fx9HEnQs9xm33xvyah7cu9zp0jOx8qA==}
+  '@fluxerjs/types@3.4.0':
+    resolution: {integrity: sha512-K1kNA+cLiq5kpmvz0QnBlZR4CVOgI1BdLmShnCOPW3iGDhAjujFdbHG9sPQxoSEtgjXFxLZ41c2kojlA0M26TQ==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/types@3.1.0':
-    resolution: {integrity: sha512-Irtg8g7NhxvO5IAdJ3KdLq91K6thcTc2A8YeSgM0I61ESsYfvNuNdxMS/Y/y+xGjyfXIVpEEPkhfkEHaIojgIA==}
+  '@fluxerjs/util@3.4.0':
+    resolution: {integrity: sha512-/pZsnHaP3kvz+DfTlv/aor29B4aRY4z2WJpkGOAbBVwCDTiCC6op1pUMY+LPgfSeTj2TWLMH1ZKgh/Y3Ae2+Ww==}
     engines: {node: '>=22.13.0'}
 
-  '@fluxerjs/types@3.3.0':
-    resolution: {integrity: sha512-vzMVoxvhJr+sf04L2aFcM3C+lmjFWD9yITKqpZP9PIthwKOFSaK5eHsiUhzbt0pKCk2lkRmAQ4MBcwTeU+7TMw==}
-    engines: {node: '>=22.13.0'}
-
-  '@fluxerjs/util@3.0.0':
-    resolution: {integrity: sha512-CMFRYdjQC26ZoXckgWcDVshZuxrU9wu42H/prv9cciZfmR9RQTSelVKq5TM1XQeYchrpxoL9EPxQMv3moSsbvA==}
-    engines: {node: '>=22.13.0'}
-
-  '@fluxerjs/util@3.1.0':
-    resolution: {integrity: sha512-NCFf4igTpDeRAgW7/8yxEDFfqmy16xlfvBQfysSAE2jEkUcM0s1G9nP8rsIhTYb4bQ+dTvHh9Rv/eWKgOYyI/w==}
-    engines: {node: '>=22.13.0'}
-
-  '@fluxerjs/ws@3.1.0':
-    resolution: {integrity: sha512-CQWs6zKo6a+SkOOk/KtMHWRKa38cVNrjLfihzBwb3eR7zUIv4wXnKWxw03X8e1kp/C4DMAAElQX+OQFU/K+xNg==}
+  '@fluxerjs/ws@3.4.0':
+    resolution: {integrity: sha512-imAoGyvL3wLK4a9sI9FvLKZf5UV2HTgMibrAk1uIJcs9WwbPF7d8F9ulGLpWLDLqcsizHhbXqKSurGZ3Y8bV2Q==}
     engines: {node: '>=22.13.0'}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -1683,9 +1671,9 @@ packages:
     resolution: {integrity: sha512-R+RODBqp6i2pPflGdq+xIOUkl+RNfGgHwoinecKu/JCuf2uO06cOKoDbI2P7Dn6KcswdKwrczbU6IYJ6K8X+wg==}
     engines: {node: '>=18.17'}
 
-  undici@7.30.1:
-    resolution: {integrity: sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg==}
-    engines: {node: '>=20.18.1'}
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
+    engines: {node: '>=22.19.0'}
 
   update-browserslist-db@1.1.4:
     resolution: {integrity: sha512-q0SPT4xyU84saUX+tomz1WLkxUbuaJnR1xWt17M7fJtEJigJeWUNGUqrauFXsHnqev9y9JTRGwk13tFBuKby4A==}
@@ -1971,48 +1959,40 @@ snapshots:
 
   '@eshaz/web-worker@1.2.2': {}
 
-  '@fluxerjs/builders@3.0.0':
+  '@fluxerjs/builders@3.4.0':
     dependencies:
-      '@fluxerjs/types': 3.0.0
-      '@fluxerjs/util': 3.0.0
+      '@fluxerjs/types': 3.4.0
+      '@fluxerjs/util': 3.4.0
 
-  '@fluxerjs/collection@3.0.0': {}
+  '@fluxerjs/collection@3.4.0': {}
 
-  '@fluxerjs/core@3.3.0':
+  '@fluxerjs/core@3.4.0':
     dependencies:
-      '@fluxerjs/builders': 3.0.0
-      '@fluxerjs/collection': 3.0.0
-      '@fluxerjs/rest': 3.1.0
-      '@fluxerjs/types': 3.3.0
-      '@fluxerjs/util': 3.1.0
-      '@fluxerjs/ws': 3.1.0(patch_hash=f6e1bc2852d14f60aa8600467674e5abc6adcfba4076b2b7fde00ed5d4fe90b1)
+      '@fluxerjs/builders': 3.4.0
+      '@fluxerjs/collection': 3.4.0
+      '@fluxerjs/rest': 3.4.0
+      '@fluxerjs/types': 3.4.0
+      '@fluxerjs/util': 3.4.0
+      '@fluxerjs/ws': 3.4.0(patch_hash=f6e1bc2852d14f60aa8600467674e5abc6adcfba4076b2b7fde00ed5d4fe90b1)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@fluxerjs/rest@3.1.0':
+  '@fluxerjs/rest@3.4.0':
     dependencies:
-      '@fluxerjs/types': 3.1.0
-      undici: 7.30.1
+      '@fluxerjs/types': 3.4.0
+      undici: 8.14.1
 
-  '@fluxerjs/types@3.0.0': {}
+  '@fluxerjs/types@3.4.0': {}
 
-  '@fluxerjs/types@3.1.0': {}
-
-  '@fluxerjs/types@3.3.0': {}
-
-  '@fluxerjs/util@3.0.0':
+  '@fluxerjs/util@3.4.0':
     dependencies:
-      '@fluxerjs/types': 3.0.0
+      '@fluxerjs/types': 3.4.0
 
-  '@fluxerjs/util@3.1.0':
+  '@fluxerjs/ws@3.4.0(patch_hash=f6e1bc2852d14f60aa8600467674e5abc6adcfba4076b2b7fde00ed5d4fe90b1)':
     dependencies:
-      '@fluxerjs/types': 3.1.0
-
-  '@fluxerjs/ws@3.1.0(patch_hash=f6e1bc2852d14f60aa8600467674e5abc6adcfba4076b2b7fde00ed5d4fe90b1)':
-    dependencies:
-      '@fluxerjs/types': 3.1.0
-      '@fluxerjs/util': 3.1.0
+      '@fluxerjs/types': 3.4.0
+      '@fluxerjs/util': 3.4.0
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -3116,7 +3096,7 @@ snapshots:
 
   undici@6.29.0: {}
 
-  undici@7.30.1: {}
+  undici@8.14.1: {}
 
   update-browserslist-db@1.1.4(browserslist@4.27.0):
     dependencies:
