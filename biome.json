@@ -14,7 +14,7 @@
     "indentWidth": 2,
     "lineEnding": "lf",
     "lineWidth": 180,
-    "includes": ["src/**", "langs/**"]
+    "includes": ["src/**", "langs/**", "tests/**"]
   },
   "linter": {
     "enabled": true,
@@ -35,7 +35,7 @@
         "noVar": "error"
       }
     },
-    "includes": ["src/**", "langs/**"]
+    "includes": ["src/**", "langs/**", "tests/**"]
   },
   "javascript": {
     "formatter": {
