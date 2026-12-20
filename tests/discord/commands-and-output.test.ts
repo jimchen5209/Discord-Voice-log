@@ -163,6 +163,8 @@ describe('Discord Command & SlashCommands', () => {
     assert.deepEqual(creator.client.guildIDs, ['g1', 'g2'])
     // Second refreshCommands is a no-op; late register() throws
     cmd.refreshCommands()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(syncCalls, 1)
     assert.throws(() => cmd.register((c) => new LogCommand(c, cmd, lang)), /after commands were refreshed/)
   })
 

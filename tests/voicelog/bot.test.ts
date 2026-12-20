@@ -76,12 +76,15 @@ describe('Bot boot helpers (src/App/Bot.ts)', () => {
       /discord gateway down/
     )
 
-    // 2. Permanent Fluxer InstanceConfigError stays offline with retrying=false
+    // 2. Permanent Fluxer config/auth errors (InstanceConfigError, 401, 403, INVALID_TOKEN) stay offline with retrying=false
     const okService = makeService('fluxer', 'ok', async () => undefined)
-    const badService = makeService('fluxer', 'bad', async () => {
-      throw new InstanceConfigError('bad origin')
-    })
-    const permRes = await startServices(app, [okService, badService])
+    const permErrors: unknown[] = [new InstanceConfigError('bad origin'), { statusCode: 401 }, { statusCode: 403 }, { code: 'INVALID_TOKEN' }]
+    const permServices = permErrors.map((err, idx) =>
+      makeService('fluxer', `bad-${idx}`, async () => {
+        throw err
+      })
+    )
+    const permRes = await startServices(app, [okService, ...permServices])
     assert.deepEqual(permRes.running, [okService])
     assert.equal(permRes.retrying, false)
     permRes.stopRetries()
@@ -106,7 +109,20 @@ describe('Bot boot helpers (src/App/Bot.ts)', () => {
     assert.equal(attempts, 3)
     retryRes.stopRetries()
 
-    // 4. stopRetries() cancels pending retries and stops a service whose retry resolves after shutdown
+    // 4. stopRetries() cancels pending timers before they fire AND stops an in-flight retry that resolves after shutdown
+    let cancelledAttempts = 0
+    const pendingService = makeService('fluxer', 'pending', async () => {
+      cancelledAttempts++
+      throw new Error('offline')
+    })
+    const cancelRes = await startServices(app, [pendingService])
+    assert.equal(cancelRes.retrying, true)
+    assert.equal(cancelledAttempts, 1)
+    cancelRes.stopRetries()
+    t.mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(cancelledAttempts, 1)
+
     let releaseSlow!: () => void
     let stoppedAfterShutdown = false
     let slowAttempts = 0
