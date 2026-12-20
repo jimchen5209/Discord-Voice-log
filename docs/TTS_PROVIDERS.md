@@ -10,14 +10,14 @@ Add `src/Audio/Providers/<Name>TTS.ts` with a class that implements `TTSProvider
 - `format`: `'ogg'` for OGG Opus, or `'pcm'` for raw 48 kHz stereo signed 16-bit little-endian. Convert anything else to one of these (`GoogleTranslateTTS` decodes mp3 to pcm; `XaiTTS` copies its mono pcm to both channels).
 - `usesVoice`: `false` when the provider has no voices. The voice is then always empty and left out of the cache key.
 - `unavailableReason()`: why the provider cannot be used right now, such as a missing API key, or `undefined`. `/voice tts` refuses a provider with a reason and logs the reason.
-- `synthesize(text, lang, voice, signal)`: resolves to the audio bytes, or `null` on failure. Log the failure in English with the provider's logger and return `null`; do not throw.
+- `synthesize(text, lang, voice, signal)`: resolves to `{ ok: true, audio }` or `{ ok: false, error }` (`SynthesisResult`). Log the failure in English with the provider's logger and return `{ ok: false, error }` with a redacted, text-independent error message (sent to the voice channel, deduplicated per channel and provider); do not throw.
 - `cacheSalt()` (optional): settings outside the request that change the audio, such as a value from `config.json`. When it returns a non-empty string, it is added to the cache key, so changing the setting synthesizes the texts again.
 
 `lang` and `voice` come from the TTS file, or from `voice_lang` and `voice_name` of `/voice tts` for voice messages. Send them as given; they never go in the config.
 
 Send every HTTP request through `fetchWithRetry` from `src/Audio/FetchWithRetry.ts` and pass it `signal`. It retries a 429, a 5xx or a network error up to twice, after 0.5 s then 1 s or the `Retry-After`, and returns the last response or throws the last error. `signal` aborts at the 30 second synthesis limit. Work that does not follow the signal, like decoding, is cut off by the same limit in `AudioCache`, which then logs an error and discards a late result.
 
-`AudioCache` stores the result in `caches/` under the md5 of `<id>:<text>-<lang>-<voice>`, with the extension `.opus` or `.pcm`. A non-empty `cacheSalt()` is added to the md5 input, so keys without one are unchanged. A `null` or empty result is never cached, so the next announcement tries again.
+`AudioCache` stores the result in `caches/` under the md5 of `<id>:<text>-<lang>-<voice>`, with the extension `.opus` or `.pcm`. A non-empty `cacheSalt()` is added to the md5 input, so keys without one are unchanged. A failed or empty result is never cached, so the next announcement tries again.
 
 ## Registering it
 
@@ -31,7 +31,7 @@ A new provider config needs its interface and a field in `TTSProvidersConfig` in
 
 ## Checklist
 
-1. `src/Audio/Providers/<Name>TTS.ts` implements `TTSProvider`, and `synthesize` logs and returns `null` on failure.
+1. `src/Audio/Providers/<Name>TTS.ts` implements `TTSProvider`, and `synthesize` logs and returns `{ ok: false, error }` on failure.
 2. Every request goes through `fetchWithRetry` with `signal`.
 3. The provider is in `providers` in `createApp()` in `src/App/App.ts`.
 4. Credentials are in `config.json` or a git-ignored 0600 file in the project root, never `.env` or outside the project.
@@ -44,7 +44,7 @@ A new provider config needs its interface and a field in `TTSProvidersConfig` in
 ```ts
 import type { ILogObj, Logger } from 'tslog'
 import { fetchWithRetry } from '../FetchWithRetry'
-import type { TTSProvider } from '../TTSProvider'
+import type { SynthesisResult, TTSProvider } from '../TTSProvider'
 
 // Example TTS, OGG Opus
 export class ExampleTTS implements TTSProvider {
@@ -63,7 +63,7 @@ export class ExampleTTS implements TTSProvider {
     return this.apiKey() ? undefined : 'tts.providers.exampleTTS.apiKey is not set in config.json'
   }
 
-  public async synthesize(text: string, lang: string, voice: string, signal: AbortSignal): Promise<Uint8Array | null> {
+  public async synthesize(text: string, lang: string, voice: string, signal: AbortSignal): Promise<SynthesisResult> {
     try {
       const res = await fetchWithRetry('https://tts.example.com/v1/speak', {
         method: 'POST',
@@ -72,13 +72,15 @@ export class ExampleTTS implements TTSProvider {
         signal
       })
       if (!res.ok) {
-        this.logger.error(`Example TTS API responded ${res.status}`)
-        return null
+        const message = `Example TTS API responded ${res.status}`
+        this.logger.error(message)
+        return { ok: false, error: message }
       }
-      return new Uint8Array(await res.arrayBuffer())
+      return { ok: true, audio: new Uint8Array(await res.arrayBuffer()) }
     } catch (error) {
-      this.logger.error(`Example TTS request failed: ${error instanceof Error ? error.message : error}`)
-      return null
+      const message = `Example TTS request failed: ${error instanceof Error ? error.message : String(error)}`
+      this.logger.error(message)
+      return { ok: false, error: message }
     }
   }
 }

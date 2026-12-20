@@ -1,6 +1,6 @@
 import waitUntil from 'async-wait-until'
 import type { ILogObj, Logger } from 'tslog'
-import type { Audio } from '../Audio/Audio'
+import type { Audio, TTSObserver } from '../Audio/Audio'
 import type { DbServerConfigManager } from '../Db/ServerConfig'
 import { type GuildKey, guildKeyString } from '../Platform/Scope'
 import type { ChannelView } from '../Platform/Views'
@@ -17,12 +17,14 @@ export class VoiceLogVoice {
   private logger: Logger<ILogObj>
   private serverConfig: DbServerConfigManager
   private audio: Audio
+  private ttsObserver: (guild: GuildKey, channelId: string) => TTSObserver
 
   constructor(voiceLog: VoiceLog, playback: () => VoicePlayback | undefined, audio: Audio) {
     this.voicePlayback = playback
     this.logger = voiceLog.logger.getSubLogger({ name: 'Voice' })
     this.serverConfig = voiceLog.serverConfig
     this.audio = audio
+    this.ttsObserver = (guild, channelId) => voiceLog.ttsObserver(guild, channelId)
   }
 
   public get available() {
@@ -103,8 +105,9 @@ export class VoiceLogVoice {
     if (current && !moved) return voice
     if (updateDatabase) await this.saveJoined(guild, channelId)
     if (playJoin) {
-      if (moved) this.audio.announceMoved(voice.playback)
-      else this.audio.announceReady(voice.playback)
+      const observer = this.ttsObserver(guild, channelId)
+      if (moved) this.audio.announceMoved(voice.playback, observer)
+      else this.audio.announceReady(voice.playback, observer)
     }
     return voice
   }
