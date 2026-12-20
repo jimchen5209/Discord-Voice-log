@@ -17,6 +17,8 @@
     "biome:ci": "biome ci",
     "build": "tsc --pretty",
     "build:prod": "tsc --pretty --inlineSourceMap false",
+    "test:build": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "test": "pnpm test:build && node --test \"dist-test/tests/**/*.test.js\"",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:migrate:prod": "prisma migrate deploy",

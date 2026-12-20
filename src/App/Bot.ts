@@ -62,7 +62,7 @@ const RETRY_FIRST_MS = 30 * 1000
 const RETRY_MAX_MS = 15 * 60 * 1000
 
 // A wrong token or instance address: trying again does not help
-function isConfigError(error: unknown) {
+export function isConfigError(error: unknown) {
   if (error instanceof InstanceConfigError) return true
   const { statusCode, code } = (error ?? {}) as { statusCode?: unknown; code?: unknown }
   return statusCode === 401 || statusCode === 403 || code === 'INVALID_TOKEN'
