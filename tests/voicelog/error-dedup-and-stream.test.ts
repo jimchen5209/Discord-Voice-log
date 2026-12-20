@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import type { ILogObj, Logger } from 'tslog'
 import type { App } from '../../src/App/App'
 import { memberAssetDir, memberConfigFiles, unreadAssetFiles } from '../../src/Audio/AssetPaths'
@@ -11,10 +12,11 @@ import { AudioCache } from '../../src/Audio/AudioCache'
 import type { PlaybackQueue } from '../../src/Audio/PlaybackQueue'
 import type { TTSProvider } from '../../src/Audio/TTSProvider'
 import type { DbServerConfigManager, IServerConfig } from '../../src/Db/ServerConfig'
+import { DISCORD_SCOPE } from '../../src/Discord/Mapping'
 import type { Embed } from '../../src/Platform/Embed'
 import type { PlatformRuntime } from '../../src/Platform/Runtime'
 import type { ChannelRef, GuildKey } from '../../src/Platform/Scope'
-import type { ChannelView, MemberView, MessageView, VoicePresenceChange, VoiceStreamChange } from '../../src/Platform/Views'
+import type { ChannelView, MemberView, MessageView, VoiceStreamChange } from '../../src/Platform/Views'
 import type { VoicePlayback, VoiceSession } from '../../src/Platform/VoicePlayback'
 import type { PluginManager } from '../../src/Plugin/Core'
 import { Lang } from '../../src/Shared/Lang'
@@ -23,33 +25,10 @@ import { genVoiceLogEmbed } from '../../src/VoiceLog/Embeds'
 import { parseMessage } from '../../src/VoiceLog/MessageText'
 import { VoiceLogSetStatus } from '../../src/VoiceLog/Text'
 import { VoiceLog } from '../../src/VoiceLog/VoiceLog'
-import { makeTempDir, removeTempDir, silentLogger, withCwd } from '../helpers'
+import { makeServerConfig, silentLogger, withCwd, withTempDir } from '../helpers'
 
-const GUILD_A: GuildKey = { platform: 'discord', instanceId: 'default', guildId: 'guild-a' }
-const GUILD_B: GuildKey = { platform: 'discord', instanceId: 'default', guildId: 'guild-b' }
-
-function defaultConfig(guildId: string, overrides: Partial<IServerConfig> = {}): IServerConfig {
-  return {
-    serverID: guildId,
-    channelID: 'log-ch',
-    lang: 'en_US',
-    voiceMessageTTS: {
-      enabled: false,
-      messageLang: 'en_US',
-      provider: 'google-translate',
-      voiceLang: 'en',
-      voiceName: ''
-    },
-    voiceFallback: {
-      enabled: false,
-      messageLang: '',
-      provider: '',
-      voiceLang: '',
-      voiceName: ''
-    },
-    ...overrides
-  }
-}
+const GUILD_A: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-a' }
+const GUILD_B: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-b' }
 
 function makeFakeSession(initialChannelId: string) {
   const enqueued: AudioAsset[] = []
@@ -88,12 +67,10 @@ function makeHarness(options: {
   const logger = options.logger ?? silentLogger()
   const sent: { channel: ChannelRef; embeds: Embed[] }[] = []
   const sessions = new Map<string, ReturnType<typeof makeFakeSession>>()
-  const savedVoiceChannels = new Map<string, Set<string>>()
+  const savedVoiceChannels = new Map<string, Map<string, boolean>>()
   const configs = options.configs ?? new Map<string, IServerConfig>()
 
-  let onPresenceCb: ((c: VoicePresenceChange) => void) | undefined
   let onStreamCb: ((c: VoiceStreamChange) => void) | undefined
-  let onMessageCb: ((m: MessageView) => void) | undefined
 
   const playback: VoicePlayback = {
     multiChannel: false,
@@ -109,7 +86,7 @@ function makeHarness(options: {
   }
 
   const platform: PlatformRuntime = {
-    scope: { platform: 'discord', instanceId: 'default' },
+    scope: DISCORD_SCOPE,
     logger,
     text: {
       canSendEmbeds: () => options.canSendEmbeds ?? true,
@@ -121,12 +98,8 @@ function makeHarness(options: {
     voice: playback,
     selfUserId: () => 'bot-id',
     onReady: () => undefined,
-    onMessage: (h) => {
-      onMessageCb = h
-    },
-    onVoicePresence: (h) => {
-      onPresenceCb = h
-    },
+    onMessage: () => undefined,
+    onVoicePresence: () => undefined,
     onVoiceStream: (h) => {
       onStreamCb = h
     },
@@ -142,7 +115,7 @@ function makeHarness(options: {
     async getOrCreate(guild: GuildKey) {
       const existing = configs.get(guild.guildId)
       if (existing) return existing
-      const created = defaultConfig(guild.guildId, { channelID: '' })
+      const created = makeServerConfig(guild.guildId, { channelID: '' })
       configs.set(guild.guildId, created)
       return created
     },
@@ -163,24 +136,23 @@ function makeHarness(options: {
       cfg.voiceFallback = next
     },
     async setVoiceChannel(guild: GuildKey, channelId: string, active: boolean) {
-      const set = savedVoiceChannels.get(guild.guildId) ?? new Set<string>()
-      if (active) set.add(channelId)
-      else set.add(channelId)
-      savedVoiceChannels.set(guild.guildId, set)
+      const channels = savedVoiceChannels.get(guild.guildId) ?? new Map<string, boolean>()
+      channels.set(channelId, active)
+      savedVoiceChannels.set(guild.guildId, channels)
     },
     async removeVoiceChannel(guild: GuildKey, channelId?: string | { not: string }) {
-      const set = savedVoiceChannels.get(guild.guildId)
-      if (!set) return
-      if (channelId === undefined) set.clear()
-      else if (typeof channelId === 'string') set.delete(channelId)
+      const channels = savedVoiceChannels.get(guild.guildId)
+      if (!channels) return
+      if (channelId === undefined) channels.clear()
+      else if (typeof channelId === 'string') channels.delete(channelId)
       else {
-        for (const id of [...set]) {
-          if (id !== channelId.not) set.delete(id)
+        for (const id of [...channels.keys()]) {
+          if (id !== channelId.not) channels.delete(id)
         }
       }
     },
     async getVoiceChannels(guild: GuildKey) {
-      return [...(savedVoiceChannels.get(guild.guildId) ?? [])]
+      return [...(savedVoiceChannels.get(guild.guildId)?.keys() ?? [])]
     },
     async getActiveVoiceChannels() {
       return []
@@ -189,7 +161,7 @@ function makeHarness(options: {
 
   const providerMap = new Map<string, TTSProvider>()
   for (const p of options.providers ?? []) providerMap.set(p.id, p)
-  const cache = new AudioCache({ dir: options.cacheDir ?? './caches', logger })
+  const cache = new AudioCache({ dir: options.cacheDir ?? join(tmpdir(), 'dvl-unused-cache'), logger })
   const audio = new Audio(
     providerMap,
     { voiceOverwrites: [] } as unknown as PluginManager,
@@ -213,9 +185,7 @@ function makeHarness(options: {
     sessions,
     configs,
     savedVoiceChannels,
-    emitPresence: (c: VoicePresenceChange) => onPresenceCb?.(c),
     emitStream: (c: VoiceStreamChange) => onStreamCb?.(c),
-    emitMessage: (m: MessageView) => onMessageCb?.(m),
     flushQueue
   }
 }
@@ -273,140 +243,134 @@ describe('VoiceLog TTS Error Deduplication (#554)', () => {
 })
 
 describe('Stream Notifications, Voice Fallback, AssetPaths, MessageText & VoiceLogText (#549)', () => {
-  let tempDir: string | undefined
-
-  afterEach(() => {
-    if (tempDir) {
-      removeTempDir(tempDir)
-      tempDir = undefined
-    }
-  })
-
   it('generates stream_start / stream_end embeds and announces stream changes with _stream_start.wav / _stream_end.wav', async () => {
-    tempDir = makeTempDir()
-    const cacheDir = join(tempDir, 'caches')
-    mkdirSync(cacheDir, { recursive: true })
-    mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
-    writeFileSync(join(tempDir, 'assets', 'discord', 'u1_stream_start.wav'), 'RIFF')
-    writeFileSync(join(tempDir, 'assets', 'discord', 'u1_stream_end.wav'), 'RIFF')
+    await withTempDir(async (tempDir) => {
+      const cacheDir = join(tempDir, 'caches')
+      mkdirSync(cacheDir, { recursive: true })
+      mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
+      writeFileSync(join(tempDir, 'assets', 'discord', 'u1_stream_start.wav'), 'RIFF')
+      writeFileSync(join(tempDir, 'assets', 'discord', 'u1_stream_end.wav'), 'RIFF')
 
-    const harness = makeHarness({ configs: new Map([[GUILD_A.guildId, defaultConfig(GUILD_A.guildId)]]), cacheDir })
-    const member: MemberView = { scope: GUILD_A, userId: 'u1', username: 'alice', displayName: 'Alice' }
-    const channel: ChannelView = { scope: GUILD_A, channelId: 'vc-1', name: 'Lounge' }
+      const harness = makeHarness({ configs: new Map([[GUILD_A.guildId, makeServerConfig(GUILD_A.guildId)]]), cacheDir })
+      const member: MemberView = { scope: GUILD_A, userId: 'u1', username: 'alice', displayName: 'Alice' }
+      const channel: ChannelView = { scope: GUILD_A, channelId: 'vc-1', name: 'Lounge' }
 
-    const startEmbed = genVoiceLogEmbed(harness.lang, member, 'en_US', 'stream_start', undefined, channel, { id: 'conn-1', mobile: false })
-    const endEmbed = genVoiceLogEmbed(harness.lang, member, 'en_US', 'stream_end', undefined, channel, { id: 'conn-1', mobile: true })
-    assert.equal(startEmbed.color, 9520895)
-    assert.match(startEmbed.description ?? '', /Lounge/)
-    assert.match(startEmbed.footer?.text ?? '', /conn-1/)
-    assert.equal(endEmbed.color, 7232394)
-    assert.match(endEmbed.description ?? '', /Lounge/)
+      const startEmbed = genVoiceLogEmbed(harness.lang, member, 'en_US', 'stream_start', undefined, channel, { id: 'conn-1', mobile: false })
+      const endEmbed = genVoiceLogEmbed(harness.lang, member, 'en_US', 'stream_end', undefined, channel, { id: 'conn-1', mobile: true })
+      assert.equal(startEmbed.color, 9520895)
+      assert.match(startEmbed.description ?? '', /Lounge/)
+      assert.match(startEmbed.footer?.text ?? '', /conn-1/)
+      assert.equal(endEmbed.color, 7232394)
+      assert.match(endEmbed.description ?? '', /Lounge/)
 
-    await withCwd(tempDir, async () => {
-      await harness.voiceLog.voice.join(GUILD_A, 'vc-1')
-      harness.emitStream({ member, guildName: 'Guild A', channel, streaming: true })
-      harness.emitStream({ member, guildName: 'Guild A', channel, streaming: false })
-      await harness.flushQueue()
+      await withCwd(tempDir, async () => {
+        await harness.voiceLog.voice.join(GUILD_A, 'vc-1')
+        harness.emitStream({ member, guildName: 'Guild A', channel, streaming: true })
+        harness.emitStream({ member, guildName: 'Guild A', channel, streaming: false })
+        await harness.flushQueue()
 
-      assert.equal(harness.sent.length, 2)
-      assert.equal(harness.sent[0].embeds[0].color, 9520895)
-      assert.equal(harness.sent[1].embeds[0].color, 7232394)
-      const session = harness.sessions.get(`${GUILD_A.guildId}:vc-1`)
-      assert.ok(session)
-      assert.equal(session.enqueued.length, 2)
-      assert.match(session.enqueued[0].path, /u1_stream_start\.wav$/)
-      assert.match(session.enqueued[1].path, /u1_stream_end\.wav$/)
+        assert.equal(harness.sent.length, 2)
+        assert.equal(harness.sent[0].embeds[0].color, 9520895)
+        assert.equal(harness.sent[1].embeds[0].color, 7232394)
+        const session = harness.sessions.get(`${GUILD_A.guildId}:vc-1`)
+        assert.ok(session)
+        assert.equal(session.enqueued.length, 2)
+        assert.match(session.enqueued[0].path, /u1_stream_start\.wav$/)
+        assert.match(session.enqueued[1].path, /u1_stream_end\.wav$/)
+      })
     })
   })
 
   it('resolves empty voiceFallback fields from systemVoice and en_US, and deduplicates unavailable provider warnings per guild', async () => {
-    tempDir = makeTempDir()
-    const cacheDir = join(tempDir, 'caches')
-    mkdirSync(cacheDir, { recursive: true })
+    await withTempDir(async (tempDir) => {
+      const cacheDir = join(tempDir, 'caches')
+      mkdirSync(cacheDir, { recursive: true })
 
-    const synthCalls: TTSRequest[] = []
-    let unavailable: string | undefined
-    const sysProvider: TTSProvider = {
-      id: 'sys-tts',
-      format: 'pcm',
-      usesVoice: true,
-      unavailableReason: () => unavailable,
-      synthesize: async (text, lang, voice) => {
-        synthCalls.push({ provider: 'sys-tts', text, lang, voice })
-        return { ok: true, audio: new Uint8Array([1, 2, 3, 4]) }
+      const synthCalls: TTSRequest[] = []
+      let unavailable: string | undefined
+      const sysProvider: TTSProvider = {
+        id: 'sys-tts',
+        format: 'pcm',
+        usesVoice: true,
+        unavailableReason: () => unavailable,
+        synthesize: async (text, lang, voice) => {
+          synthCalls.push({ provider: 'sys-tts', text, lang, voice })
+          return { ok: true, audio: new Uint8Array([1, 2, 3, 4]) }
+        }
       }
-    }
 
-    const warnings: string[] = []
-    const logger = silentLogger()
-    logger.attachTransport((logObj) => {
-      if (logObj._meta.logLevelName === 'WARN') warnings.push(String(logObj[0]))
-    })
+      const warnings: string[] = []
+      const logger = silentLogger()
+      logger.attachTransport((logObj) => {
+        if (logObj._meta.logLevelName === 'WARN') warnings.push(String(logObj[0]))
+      })
 
-    const cfgA = defaultConfig(GUILD_A.guildId, {
-      voiceFallback: { enabled: true, messageLang: '', provider: '', voiceLang: '', voiceName: '' }
-    })
-    const cfgB = defaultConfig(GUILD_B.guildId, {
-      voiceFallback: { enabled: true, messageLang: '', provider: '', voiceLang: '', voiceName: '' }
-    })
+      const cfgA = makeServerConfig(GUILD_A.guildId, {
+        voiceFallback: { enabled: true, messageLang: '', provider: '', voiceLang: '', voiceName: '' }
+      })
+      const cfgB = makeServerConfig(GUILD_B.guildId, {
+        voiceFallback: { enabled: true, messageLang: '', provider: '', voiceLang: '', voiceName: '' }
+      })
 
-    const harness = makeHarness({
-      configs: new Map([
-        [GUILD_A.guildId, cfgA],
-        [GUILD_B.guildId, cfgB]
-      ]),
-      providers: [sysProvider],
-      cacheDir,
-      logger
-    })
+      const harness = makeHarness({
+        configs: new Map([
+          [GUILD_A.guildId, cfgA],
+          [GUILD_B.guildId, cfgB]
+        ]),
+        providers: [sysProvider],
+        cacheDir,
+        logger
+      })
 
-    await withCwd(tempDir, async () => {
-      await harness.voiceLog.voice.join(GUILD_A, 'vc-1')
-      const memberA: MemberView = { scope: GUILD_A, userId: 'u-no-asset', username: 'bob', displayName: 'Bob' }
-      const chA: ChannelView = { scope: GUILD_A, channelId: 'vc-1', name: 'General' }
+      await withCwd(tempDir, async () => {
+        await harness.voiceLog.voice.join(GUILD_A, 'vc-1')
+        const memberA: MemberView = { scope: GUILD_A, userId: 'u-no-asset', username: 'bob', displayName: 'Bob' }
+        const chA: ChannelView = { scope: GUILD_A, channelId: 'vc-1', name: 'General' }
 
-      // Empty fallback fields use systemVoice + en_US
-      harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: true })
-      await harness.flushQueue()
-      assert.equal(synthCalls.length, 1)
-      assert.equal(synthCalls[0].provider, 'sys-tts')
-      assert.equal(synthCalls[0].lang, 'en-US')
-      assert.equal(synthCalls[0].voice, 'sys-voice')
-      assert.match(synthCalls[0].text, /Bob/)
+        // Empty fallback fields use systemVoice + en_US
+        harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: true })
+        await harness.flushQueue()
+        assert.equal(synthCalls.length, 1)
+        assert.equal(synthCalls[0].provider, 'sys-tts')
+        assert.equal(synthCalls[0].lang, 'en-US')
+        assert.equal(synthCalls[0].voice, 'sys-voice')
+        assert.match(synthCalls[0].text, /Bob/)
 
-      // Make provider unavailable -> warning logged once per guild
-      unavailable = 'missing apiKey'
-      harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: false })
-      harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: true })
-      await harness.flushQueue()
-      assert.equal(warnings.length, 1)
+        // Make provider unavailable -> warning logged once per guild
+        unavailable = 'missing apiKey'
+        harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: false })
+        harness.emitStream({ member: memberA, guildName: 'Guild A', channel: chA, streaming: true })
+        await harness.flushQueue()
+        assert.equal(warnings.length, 1)
 
-      // Different guild logs its own warning once
-      await harness.voiceLog.voice.join(GUILD_B, 'vc-2')
-      const memberB: MemberView = { scope: GUILD_B, userId: 'u2', username: 'carol', displayName: 'Carol' }
-      const chB: ChannelView = { scope: GUILD_B, channelId: 'vc-2', name: 'Room' }
-      harness.emitStream({ member: memberB, guildName: 'Guild B', channel: chB, streaming: true })
-      await harness.flushQueue()
-      assert.equal(warnings.length, 2)
+        // Different guild logs its own warning once
+        await harness.voiceLog.voice.join(GUILD_B, 'vc-2')
+        const memberB: MemberView = { scope: GUILD_B, userId: 'u2', username: 'carol', displayName: 'Carol' }
+        const chB: ChannelView = { scope: GUILD_B, channelId: 'vc-2', name: 'Room' }
+        harness.emitStream({ member: memberB, guildName: 'Guild B', channel: chB, streaming: true })
+        await harness.flushQueue()
+        assert.equal(warnings.length, 2)
+      })
     })
   })
 
   it('resolves AssetPaths across Discord and Fluxer scopes and detects unread legacy files', async () => {
-    assert.equal(memberAssetDir({ platform: 'discord', instanceId: 'default' }), join('assets', 'discord'))
+    assert.equal(memberAssetDir(DISCORD_SCOPE), join('assets', 'discord'))
     assert.equal(memberAssetDir({ platform: 'fluxer', instanceId: 'main' }), join('assets', 'fluxer', 'main'))
 
-    tempDir = makeTempDir()
-    mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
-    mkdirSync(join(tempDir, 'assets', 'fluxer', 'selfhost'), { recursive: true })
-    writeFileSync(join(tempDir, 'assets', 'legacy.json'), '{}')
-    writeFileSync(join(tempDir, 'assets', 'legacy_join.wav'), 'RIFF')
-    writeFileSync(join(tempDir, 'assets', 'readme.txt'), 'ignored')
-    writeFileSync(join(tempDir, 'assets', 'discord', '100.json'), '{}')
-    writeFileSync(join(tempDir, 'assets', 'fluxer', 'selfhost', '200.json'), '{}')
+    await withTempDir((tempDir) => {
+      mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
+      mkdirSync(join(tempDir, 'assets', 'fluxer', 'selfhost'), { recursive: true })
+      writeFileSync(join(tempDir, 'assets', 'legacy.json'), '{}')
+      writeFileSync(join(tempDir, 'assets', 'legacy_join.wav'), 'RIFF')
+      writeFileSync(join(tempDir, 'assets', 'readme.txt'), 'ignored')
+      writeFileSync(join(tempDir, 'assets', 'discord', '100.json'), '{}')
+      writeFileSync(join(tempDir, 'assets', 'fluxer', 'selfhost', '200.json'), '{}')
 
-    await withCwd(tempDir, () => {
-      assert.deepEqual(memberConfigFiles(), [join('assets', 'discord', '100.json'), join('assets', 'fluxer', 'selfhost', '200.json')])
-      assert.deepEqual(unreadAssetFiles(), [join('assets', 'legacy.json'), join('assets', 'legacy_join.wav')])
+      return withCwd(tempDir, () => {
+        assert.deepEqual(memberConfigFiles(), [join('assets', 'discord', '100.json'), join('assets', 'fluxer', 'selfhost', '200.json')])
+        assert.deepEqual(unreadAssetFiles(), [join('assets', 'legacy.json'), join('assets', 'legacy_join.wav')])
+      })
     })
   })
 
@@ -446,6 +410,12 @@ describe('Stream Notifications, Voice Fallback, AssetPaths, MessageText & VoiceL
     assert.match(rich, /2/)
     assert.match(rich, /cat/)
     assert.match(rich, /Game/)
+
+    const poll = parseMessage(silentLogger(), { ...base, content: '', hasPoll: true }, false, 'en_US', lang)
+    assert.match(poll, /poll/i)
+
+    const forwarded = parseMessage(silentLogger(), { ...base, content: '', forwarded: [{ ...base, content: 'inner text', forwarded: [] }] }, false, 'en_US', lang)
+    assert.match(forwarded, /inner text/)
   })
 
   it('VoiceLogText updates channel/lang/TTS/fallback and enforces embed permissions; VoiceLogVoice autoLeaveChannel sleeps on 0 humans', async () => {
@@ -471,12 +441,14 @@ describe('Stream Notifications, Voice Fallback, AssetPaths, MessageText & VoiceL
     await harness.voiceLog.text.unsetVoiceLog(GUILD_A)
     assert.equal(harness.configs.get(GUILD_A.guildId)?.channelID, '')
 
-    // autoLeaveChannel: sleeps when humanCount === 0, skips when undefined, stays active when > 0
+    // autoLeaveChannel: sleeps when humanCount === 0 (marks asleep), skips when undefined, stays active when > 0
     await harness.voiceLog.voice.join(GUILD_A, 'vc-empty', true)
     assert.ok(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'))
+    assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), true)
     const afterEmpty = await harness.voiceLog.voice.autoLeaveChannel({ scope: GUILD_A, channelId: 'vc-empty', name: 'Empty' }, undefined, GUILD_A)
     assert.deepEqual(afterEmpty, [])
     assert.equal(harness.voiceLog.voice.voiceIn(GUILD_A, 'vc-empty'), undefined)
+    assert.equal(harness.savedVoiceChannels.get(GUILD_A.guildId)?.get('vc-empty'), false)
 
     await harness.voiceLog.voice.join(GUILD_A, 'vc-active', true)
     const afterActive = await harness.voiceLog.voice.autoLeaveChannel(undefined, { scope: GUILD_A, channelId: 'vc-active', name: 'Active' }, GUILD_A)

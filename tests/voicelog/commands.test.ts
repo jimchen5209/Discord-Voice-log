@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { Audio } from '../../src/Audio/Audio'
-import { AudioCache } from '../../src/Audio/AudioCache'
 import type { TTSProvider } from '../../src/Audio/TTSProvider'
 import type { DbServerConfigManager, IServerConfig } from '../../src/Db/ServerConfig'
+import { DISCORD_SCOPE } from '../../src/Discord/Mapping'
 import type { CommandName, CommandReply, CommandRequest } from '../../src/Platform/Command'
 import type { Embed } from '../../src/Platform/Embed'
 import type { GuildKey } from '../../src/Platform/Scope'
@@ -24,31 +24,16 @@ import { commandResetVoiceFallback, commandSetVoiceFallback } from '../../src/Vo
 import { VoiceLogCommands } from '../../src/VoiceLog/CommandHandlers/VoiceLogCommands'
 import { VoiceLogSetStatus } from '../../src/VoiceLog/Text'
 import type { VoiceLog } from '../../src/VoiceLog/VoiceLog'
-import { makeTempDir, removeTempDir, silentLogger, withCwd } from '../helpers'
+import { makeServerConfig, silentLogger, withCwd, withTempDir } from '../helpers'
 
-const GUILD: GuildKey = { platform: 'discord', instanceId: 'discord', guildId: 'g-1' }
+const GUILD: GuildKey = { ...DISCORD_SCOPE, guildId: 'g-1' }
 
 function makeConfig(overrides: Partial<IServerConfig> = {}): IServerConfig {
-  return {
-    serverID: GUILD.guildId,
+  return makeServerConfig(GUILD.guildId, {
     channelID: 'ch-1',
-    lang: 'en_US',
-    voiceMessageTTS: {
-      enabled: false,
-      messageLang: 'en_US',
-      provider: 'ok-tts',
-      voiceLang: 'en-US',
-      voiceName: 'v1'
-    },
-    voiceFallback: {
-      enabled: false,
-      messageLang: '',
-      provider: '',
-      voiceLang: '',
-      voiceName: ''
-    },
+    voiceMessageTTS: { enabled: false, messageLang: 'en_US', provider: 'ok-tts', voiceLang: 'en-US', voiceName: 'v1' },
     ...overrides
-  }
+  })
 }
 
 function makeReply() {
@@ -381,65 +366,60 @@ describe('VoiceLog CommandHandlers happy & error paths', () => {
 })
 
 describe('CacheRefresh', () => {
-  let tempDir: string | undefined
-
-  afterEach(() => {
-    if (tempDir) {
-      removeTempDir(tempDir)
-      tempDir = undefined
-    }
-  })
-
   it('synthesizes system + member assets, removes unused cache files, and skips concurrent refreshes', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
-    tempDir = makeTempDir()
-    mkdirSync(join(tempDir, 'caches'), { recursive: true })
-    mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
-    writeFileSync(join(tempDir, 'assets', 'discord', 'u1.json'), JSON.stringify({ provider: 'ok-tts', lang: 'en-US', join: 'hi' }))
-    writeFileSync(join(tempDir, 'caches', 'stale-unused.pcm'), 'old')
-    writeFileSync(join(tempDir, 'caches', 'inflight.pcm.tmp'), 'tmp')
+    await withTempDir(async (tempDir) => {
+      mkdirSync(join(tempDir, 'caches'), { recursive: true })
+      mkdirSync(join(tempDir, 'assets', 'discord'), { recursive: true })
+      writeFileSync(join(tempDir, 'assets', 'discord', 'u1.json'), JSON.stringify({ provider: 'ok-tts', lang: 'en-US', join: 'hi' }))
+      writeFileSync(join(tempDir, 'caches', 'stale-unused.pcm'), 'old')
+      writeFileSync(join(tempDir, 'caches', 'inflight.pcm.tmp'), 'tmp')
 
-    await withCwd(tempDir, async () => {
-      const provider: TTSProvider = {
-        id: 'ok-tts',
-        format: 'pcm',
-        usesVoice: true,
-        unavailableReason: () => undefined,
-        synthesize: async () => ({ ok: true, audio: new Uint8Array([1, 2, 3, 4]) })
-      }
-      const cache = new AudioCache({ dir: './caches', logger: silentLogger() })
-      const audio = new Audio(
-        new Map([[provider.id, provider]]),
-        { voiceOverwrites: [] } as unknown as PluginManager,
-        silentLogger(),
-        { systemProvider: 'ok-tts', systemLang: 'en-US', systemVoice: 'v' },
-        cache
-      )
-      const refresh = new CacheRefresh(silentLogger(), audio)
-      const mainReply = makeReply()
-      const concurrentReply = makeReply()
+      await withCwd(tempDir, async () => {
+        const provider: TTSProvider = {
+          id: 'ok-tts',
+          format: 'pcm',
+          usesVoice: true,
+          unavailableReason: () => undefined,
+          synthesize: async () => ({ ok: true, audio: new Uint8Array([1, 2, 3, 4]) })
+        }
+        const audio = new Audio(new Map([[provider.id, provider]]), { voiceOverwrites: [] } as unknown as PluginManager, silentLogger(), {
+          systemProvider: 'ok-tts',
+          systemLang: 'en-US',
+          systemVoice: 'v'
+        })
+        // Stub synthesize synchronously in memory so CacheRefresh tests never race libuv fs writes or AudioCache eviction timers
+        let synthIndex = 0
+        audio.synthesize = async () => {
+          const name = `./caches/kept-${++synthIndex}.pcm`
+          writeFileSync(name, 'pcm')
+          return name
+        }
 
-      let finished = false
-      const run = refresh.refreshCache(mainReply.reply).then(() => {
-        finished = true
+        const refresh = new CacheRefresh(silentLogger(), audio)
+        const mainReply = makeReply()
+        const concurrentReply = makeReply()
+
+        const run = refresh.refreshCache(mainReply.reply)
+
+        // Concurrent invocation while locked is skipped immediately
+        await refresh.refreshCache(concurrentReply.reply)
+        assert.equal(concurrentReply.sent[0].embeds[0].title, 'Operation skipped')
+
+        // Exactly 3 requests (2 system + 1 member), each awaits one mocked 500 ms timer
+        for (let i = 0; i < 3; i++) {
+          await new Promise((resolve) => setImmediate(resolve))
+          t.mock.timers.tick(500)
+        }
+        await run
+
+        assert.equal(synthIndex, 3)
+        assert.equal(existsSync(join(tempDir, 'caches', 'kept-1.pcm')), true)
+        assert.equal(existsSync(join(tempDir, 'caches', 'stale-unused.pcm')), false)
+        // .tmp files are never removable by CacheRefresh
+        assert.equal(existsSync(join(tempDir, 'caches', 'inflight.pcm.tmp')), true)
+        assert.equal(mainReply.edits.at(-1)?.[0].title, '✅ Refresh Caches Done')
       })
-
-      // Concurrent invocation while locked is skipped immediately
-      await refresh.refreshCache(concurrentReply.reply)
-      assert.equal(concurrentReply.sent[0].embeds[0].title, 'Operation skipped')
-
-      // Advance mocked timers as async fs writes complete for the 3 requests (2 system + 1 member)
-      for (let i = 0; i < 200 && !finished; i++) {
-        await new Promise((resolve) => setImmediate(resolve))
-        t.mock.timers.tick(500)
-      }
-      assert.equal(finished, true)
-      await run
-
-      assert.equal(existsSync(join(tempDir ?? '', 'caches', 'stale-unused.pcm')), false)
-      // .tmp files are never removable by CacheRefresh
-      assert.equal(existsSync(join(tempDir ?? '', 'caches', 'inflight.pcm.tmp')), true)
-      assert.equal(mainReply.edits.at(-1)?.[0].title, '✅ Refresh Caches Done')
     })
   })
 })
