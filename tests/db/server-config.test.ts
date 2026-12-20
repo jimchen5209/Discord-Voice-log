@@ -6,6 +6,7 @@ import Database from 'better-sqlite3'
 import { createPrisma } from '../../src/Db/Client'
 import { DEFAULT_TTS_PROVIDER } from '../../src/Db/ServerConfig'
 import { SQLiteCore } from '../../src/Db/SQLiteCore'
+import { DISCORD_SCOPE } from '../../src/Discord/Mapping'
 import type { GuildKey, PlatformScope } from '../../src/Platform/Scope'
 import { makeTempDir, removeTempDir, silentLogger } from '../helpers'
 
@@ -51,7 +52,7 @@ describe('ServerConfig & VoiceChannel SQLite/Prisma persistence', () => {
     const mgr = core.serverConfig
 
     const sharedGuildId = '1234567890'
-    const discordGuild: GuildKey = { platform: 'discord', instanceId: 'default', guildId: sharedGuildId }
+    const discordGuild: GuildKey = { ...DISCORD_SCOPE, guildId: sharedGuildId }
     const fluxerMain: GuildKey = { platform: 'fluxer', instanceId: 'main', guildId: sharedGuildId }
     const fluxerSelf: GuildKey = { platform: 'fluxer', instanceId: 'selfhost', guildId: sharedGuildId }
 
@@ -93,7 +94,7 @@ describe('ServerConfig & VoiceChannel SQLite/Prisma persistence', () => {
     core = new SQLiteCore(prisma, silentLogger())
     const mgr = core.serverConfig
 
-    const discordScope: PlatformScope = { platform: 'discord', instanceId: 'default' }
+    const discordScope: PlatformScope = DISCORD_SCOPE
     const fluxerScope: PlatformScope = { platform: 'fluxer', instanceId: 'main' }
     const guildA: GuildKey = { ...discordScope, guildId: 'g-1' }
     const guildB: GuildKey = { ...fluxerScope, guildId: 'g-1' }

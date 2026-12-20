@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { type Client as FluxerClient, type Message as FluxerMessage, GuildChannel, type GuildMember } from '@fluxerjs/core'
 import type { Client as DiscordClient, Member as DiscordMember, Message as DiscordMessage, PossiblyUncachedTextableChannel, VoiceChannel } from '@projectdysnomia/dysnomia'
 import { PlaybackQueue } from '../../src/Audio/PlaybackQueue'
@@ -25,7 +25,7 @@ import { OggOpusDemuxer, opusSamples } from '../../src/Fluxer/Voice/OggOpus'
 import { guildKeyString } from '../../src/Platform/Scope'
 import { Lang } from '../../src/Shared/Lang'
 import { writeAtomic } from '../../src/Shared/WriteAtomic'
-import { makeTempDir, removeTempDir, silentLogger } from '../helpers'
+import { silentLogger, withTempDir } from '../helpers'
 
 function makeOggPage(segments: Buffer[], continued = false): Buffer {
   const lacing: number[] = []
@@ -62,21 +62,24 @@ describe('PlaybackQueue', () => {
   it('plays in FIFO order, continues after failures/sync throws, enforces timeout, and clears pending items', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const played: string[] = []
-    const queue = new PlaybackQueue(async (asset, signal) => {
+    const queue = new PlaybackQueue((asset, signal) => {
       played.push(asset.path)
-      if (asset.path === 'reject') throw new Error('sink error')
+      if (asset.path === 'sync-throw') throw new Error('sync sink error')
+      if (asset.path === 'reject') return Promise.reject(new Error('sink error'))
       if (asset.path === 'hang') {
-        await new Promise<void>((_resolve, reject) => {
+        return new Promise<void>((_resolve, reject) => {
           signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         })
       }
+      return Promise.resolve()
     }, 100)
 
     const p1 = queue.enqueue({ path: 'first', format: 'pcm' })
-    const p2 = queue.enqueue({ path: 'reject', format: 'pcm' })
-    const p3 = queue.enqueue({ path: 'third', format: 'pcm' })
-    assert.deepEqual(await Promise.all([p1, p2, p3]), ['played', 'failed', 'played'])
-    assert.deepEqual(played, ['first', 'reject', 'third'])
+    const p2 = queue.enqueue({ path: 'sync-throw', format: 'pcm' })
+    const p3 = queue.enqueue({ path: 'reject', format: 'pcm' })
+    const p4 = queue.enqueue({ path: 'fourth', format: 'pcm' })
+    assert.deepEqual(await Promise.all([p1, p2, p3, p4]), ['played', 'failed', 'failed', 'played'])
+    assert.deepEqual(played, ['first', 'sync-throw', 'reject', 'fourth'])
 
     // Timeout settles to 'timeout' and advances to next item
     const pHang = queue.enqueue({ path: 'hang', format: 'pcm' })
@@ -95,15 +98,6 @@ describe('PlaybackQueue', () => {
 })
 
 describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
-  let tempDir: string | undefined
-
-  afterEach(() => {
-    if (tempDir) {
-      removeTempDir(tempDir)
-      tempDir = undefined
-    }
-  })
-
   it('validates HTTPS origins and Fluxer platform configurations', () => {
     assert.equal(isHttpsOrigin('https://fluxer.app'), true)
     assert.equal(isHttpsOrigin('http://fluxer.app'), false)
@@ -153,16 +147,17 @@ describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
   })
 
   it('writeAtomic writes files atomically and cleans up temp files on failure', async () => {
-    tempDir = makeTempDir()
-    const target = join(tempDir, 'hello.txt')
-    await writeAtomic(target, 'first')
-    await writeAtomic(target, new Uint8Array(Buffer.from('second')))
-    assert.equal(readFileSync(target, 'utf-8'), 'second')
-    assert.deepEqual(readdirSync(tempDir), ['hello.txt'])
+    await withTempDir(async (tempDir) => {
+      const target = join(tempDir, 'hello.txt')
+      await writeAtomic(target, 'first')
+      await writeAtomic(target, new Uint8Array(Buffer.from('second')))
+      assert.equal(readFileSync(target, 'utf-8'), 'second')
+      assert.deepEqual(readdirSync(tempDir), ['hello.txt'])
 
-    const missingParent = join(tempDir, 'no-such-dir', 'file.txt')
-    await assert.rejects(() => writeAtomic(missingParent, 'boom'))
-    assert.equal(existsSync(missingParent), false)
+      const missingParent = join(tempDir, 'no-such-dir', 'file.txt')
+      await assert.rejects(() => writeAtomic(missingParent, 'boom'))
+      assert.equal(existsSync(missingParent), false)
+    })
   })
 
   it('guildKeyString formats composite platform:instanceId:guildId keys', () => {
