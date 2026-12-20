@@ -25,27 +25,7 @@ import { OggOpusDemuxer, opusSamples } from '../../src/Fluxer/Voice/OggOpus'
 import { guildKeyString } from '../../src/Platform/Scope'
 import { Lang } from '../../src/Shared/Lang'
 import { writeAtomic } from '../../src/Shared/WriteAtomic'
-import { silentLogger, withTempDir } from '../helpers'
-
-function makeOggPage(segments: Buffer[], continued = false): Buffer {
-  const lacing: number[] = []
-  for (const seg of segments) {
-    let remaining = seg.length
-    while (remaining >= 255) {
-      lacing.push(255)
-      remaining -= 255
-    }
-    lacing.push(remaining)
-  }
-  const header = Buffer.alloc(27 + lacing.length)
-  header.write('OggS', 0, 'ascii')
-  header[5] = continued ? 1 : 0
-  header[26] = lacing.length
-  lacing.forEach((value, idx) => {
-    header[27 + idx] = value
-  })
-  return Buffer.concat([header, ...segments])
-}
+import { makeOggPage, silentLogger, withTempDir } from '../helpers'
 
 function makeOggContinuedStartPage(payload: Buffer): Buffer {
   // Packet split across page boundary: lacing table ends with 255 (no terminating <255 byte)
@@ -98,7 +78,9 @@ describe('PlaybackQueue', () => {
 })
 
 describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
-  it('validates HTTPS origins and Fluxer platform configurations', () => {
+  it('validates HTTPS origins, Fluxer platform configurations, and guildKeyString scope formatting', () => {
+    assert.equal(guildKeyString({ platform: 'discord', instanceId: 'discord', guildId: '123' }), 'discord:discord:123')
+    assert.equal(guildKeyString({ platform: 'fluxer', instanceId: 'main', guildId: '123' }), 'fluxer:main:123')
     assert.equal(isHttpsOrigin('https://fluxer.app'), true)
     assert.equal(isHttpsOrigin('http://fluxer.app'), false)
     assert.equal(isHttpsOrigin('not-a-url'), false)
@@ -158,11 +140,6 @@ describe('PlatformValidation, Lang, WriteAtomic & Scope', () => {
       await assert.rejects(() => writeAtomic(missingParent, 'boom'))
       assert.equal(existsSync(missingParent), false)
     })
-  })
-
-  it('guildKeyString formats composite platform:instanceId:guildId keys', () => {
-    assert.equal(guildKeyString({ platform: 'discord', instanceId: 'discord', guildId: '123' }), 'discord:discord:123')
-    assert.equal(guildKeyString({ platform: 'fluxer', instanceId: 'main', guildId: '123' }), 'fluxer:main:123')
   })
 })
 

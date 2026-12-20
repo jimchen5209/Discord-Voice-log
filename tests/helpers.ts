@@ -58,6 +58,26 @@ export function mockSleep(t: TestContext): number[] {
   return waits
 }
 
+export function makeOggPage(segments: Buffer[], continued = false): Buffer {
+  const lacing: number[] = []
+  for (const seg of segments) {
+    let remaining = seg.length
+    while (remaining >= 255) {
+      lacing.push(255)
+      remaining -= 255
+    }
+    lacing.push(remaining)
+  }
+  const header = Buffer.alloc(27 + lacing.length)
+  header.write('OggS', 0, 'ascii')
+  header[5] = continued ? 1 : 0
+  header[26] = lacing.length
+  lacing.forEach((value, idx) => {
+    header[27 + idx] = value
+  })
+  return Buffer.concat([header, ...segments])
+}
+
 export function makeServerConfig(guildId: string, overrides: Partial<IServerConfig> = {}): IServerConfig {
   return {
     serverID: guildId,

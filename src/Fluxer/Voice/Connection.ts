@@ -55,6 +55,7 @@ export interface VoiceManagerOptions {
   logger: Logger<ILogObj>
   // Connections the bot has in the guild, as the gateway last said
   ownConnections(guildId: string): { connectionId: string; channelId: string }[]
+  createSession?: (endpoint: string, token: string, logger: Logger<ILogObj>) => LiveKitSession
 }
 
 // The gateway side of voice for one Fluxer client: one session per voice channel, several per guild
@@ -199,6 +200,7 @@ export class FluxerVoice implements VoiceSession {
   public connectionId: string | undefined
   private manager: FluxerVoiceManager
   private logger: Logger<ILogObj>
+  private createSession: (endpoint: string, token: string, logger: Logger<ILogObj>) => LiveKitSession
   private _channelId: string
   private _init = true
   private closed = false
@@ -221,6 +223,7 @@ export class FluxerVoice implements VoiceSession {
     this.guild = guild
     this._channelId = channelId
     this.logger = options.logger.getSubLogger({ name: 'Voice', prefix: [`[${channelId}]`] })
+    this.createSession = options.createSession ?? ((endpoint, token, logger) => new LiveKitSession(endpoint, token, logger))
     this.playback = new PlaybackQueue((asset, signal) => this.play(asset, signal))
   }
 
@@ -328,7 +331,7 @@ export class FluxerVoice implements VoiceSession {
   }
 
   private async openSession() {
-    const session = new LiveKitSession(this.endpoint, this.token, this.logger)
+    const session = this.createSession(this.endpoint, this.token, this.logger)
     session.on('token', (token: string) => {
       this.token = token
     })

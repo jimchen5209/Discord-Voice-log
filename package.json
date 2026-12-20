@@ -19,6 +19,7 @@
     "build:prod": "tsc --pretty --inlineSourceMap false",
     "test:build": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
     "test": "pnpm test:build && node --test \"dist-test/tests/**/*.test.js\"",
+    "test:coverage": "pnpm test:build && node --test --experimental-test-coverage --test-coverage-exclude=\"dist-test/tests/**\" --test-coverage-exclude=\"**/generated/**\" \"dist-test/tests/**/*.test.js\"",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:migrate:prod": "prisma migrate deploy",

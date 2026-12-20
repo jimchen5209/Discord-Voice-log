@@ -207,115 +207,118 @@ describe('OpenRouterTTS', () => {
     assert.match(result.error, /<redacted>/)
   })
 
-  it('handles Content-Type decoding, PCM resampling, audio/mpeg decode errors, and JSON/empty/unsupported bodies', async () => {
+  it('handles Content-Type decoding, PCM resampling, audio/mpeg decode errors, and JSON/empty/unsupported bodies', async (t) => {
     const provider = new OpenRouterTTS(
       () => 'sk-or-test',
       () => '',
       silentLogger()
     )
 
-    // 1. 24kHz mono PCM resampled to 48kHz stereo (2 mono frames -> 4 stereo frames -> 16 bytes)
-    restoreFetch = stubFetch(async () => pcmResponse(new Int16Array([1000, 2000]), 24000, 1))
-    const resampled = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(resampled.ok, true)
-    if (resampled.ok) {
-      assert.equal(resampled.audio.byteLength, 16)
-      const out = new Int16Array(resampled.audio.buffer, resampled.audio.byteOffset, resampled.audio.byteLength / 2)
-      assert.equal(out[0], 1000)
-      assert.equal(out[1], 1000)
-      assert.equal(out[2], 1500)
-      assert.equal(out[3], 1500)
-    }
+    await t.test('resamples 24kHz mono PCM to 48kHz stereo', async () => {
+      restoreFetch = stubFetch(async () => pcmResponse(new Int16Array([1000, 2000]), 24000, 1))
+      const resampled = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(resampled.ok, true)
+      if (resampled.ok) {
+        assert.equal(resampled.audio.byteLength, 16)
+        const out = new Int16Array(resampled.audio.buffer, resampled.audio.byteOffset, resampled.audio.byteLength / 2)
+        assert.equal(out[0], 1000)
+        assert.equal(out[1], 1000)
+        assert.equal(out[2], 1500)
+        assert.equal(out[3], 1500)
+      }
+    })
 
-    // 2. JSON error body with 200 status
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response('{"error":"upstream failed"}', {
-          status: 200,
-          headers: { 'content-type': 'application/json; charset=utf-8' }
-        })
-    )
-    const jsonRes = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(jsonRes.ok, false)
-    assert.match(jsonRes.error, /no usable audio/)
+    await t.test('rejects 200 JSON error body and empty body', async () => {
+      restoreFetch?.()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response('{"error":"upstream failed"}', {
+            status: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8' }
+          })
+      )
+      const jsonRes = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(jsonRes.ok, false)
+      assert.match(jsonRes.error, /no usable audio/)
 
-    // 3. Empty body
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response(new Uint8Array(0), {
-          status: 200,
-          headers: { 'content-type': 'audio/pcm; rate=48000; channels=2' }
-        })
-    )
-    const emptyRes = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(emptyRes.ok, false)
-    assert.match(emptyRes.error, /no usable audio/)
+      restoreFetch()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response(new Uint8Array(0), {
+            status: 200,
+            headers: { 'content-type': 'audio/pcm; rate=48000; channels=2' }
+          })
+      )
+      const emptyRes = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(emptyRes.ok, false)
+      assert.match(emptyRes.error, /no usable audio/)
+    })
 
-    // 4. PCM missing rate
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response(new Uint8Array([1, 2, 3, 4]), {
-          status: 200,
-          headers: { 'content-type': 'audio/pcm' }
-        })
-    )
-    const noRateRes = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(noRateRes.ok, false)
-    assert.match(noRateRes.error, /without a valid rate or channels/)
+    await t.test('rejects PCM missing rate or partial PCM frames', async () => {
+      restoreFetch?.()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+            headers: { 'content-type': 'audio/pcm' }
+          })
+      )
+      const noRateRes = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(noRateRes.ok, false)
+      assert.match(noRateRes.error, /without a valid rate or channels/)
 
-    // 5. Partial PCM frame (odd bytes for 2-channel s16)
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response(new Uint8Array([1, 2, 3]), {
-          status: 200,
-          headers: { 'content-type': 'audio/pcm; rate=48000; channels=2' }
-        })
-    )
-    const partialRes = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(partialRes.ok, false)
-    assert.match(partialRes.error, /partial pcm frame/)
+      restoreFetch()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response(new Uint8Array([1, 2, 3]), {
+            status: 200,
+            headers: { 'content-type': 'audio/pcm; rate=48000; channels=2' }
+          })
+      )
+      const partialRes = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(partialRes.ok, false)
+      assert.match(partialRes.error, /partial pcm frame/)
+    })
 
-    // 6. audio/mpeg decoding: converts float32 channels to 48kHz stereo s16 PCM and rejects empty decoded output
-    let decoded: { channelData: Float32Array[]; sampleRate: number } = {
-      channelData: [new Float32Array([1.5, -1.5]), new Float32Array([0.5, -0.5])],
-      sampleRate: 48000
-    }
-    ;(provider as unknown as { decode: (mp3: Uint8Array) => Promise<typeof decoded> }).decode = async () => decoded
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
-          status: 200,
-          headers: { 'content-type': 'audio/mpeg' }
-        })
-    )
-    const mpegOk = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(mpegOk.ok, true)
-    if (mpegOk.ok) {
-      const samples = new Int16Array(mpegOk.audio.buffer, mpegOk.audio.byteOffset, mpegOk.audio.byteLength / 2)
-      assert.deepEqual([...samples], [0x7fff, Math.trunc(0.5 * 0x7fff), -0x8000, -0x4000])
-    }
+    await t.test('decodes audio/mpeg float32 to s16 PCM and rejects empty decoded output', async () => {
+      let decoded: { channelData: Float32Array[]; sampleRate: number } = {
+        channelData: [new Float32Array([1.5, -1.5]), new Float32Array([0.5, -0.5])],
+        sampleRate: 48000
+      }
+      ;(provider as unknown as { decode: (mp3: Uint8Array) => Promise<typeof decoded> }).decode = async () => decoded
+      restoreFetch?.()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
+            status: 200,
+            headers: { 'content-type': 'audio/mpeg' }
+          })
+      )
+      const mpegOk = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(mpegOk.ok, true)
+      if (mpegOk.ok) {
+        const samples = new Int16Array(mpegOk.audio.buffer, mpegOk.audio.byteOffset, mpegOk.audio.byteLength / 2)
+        assert.deepEqual([...samples], [0x7fff, Math.trunc(0.5 * 0x7fff), -0x8000, -0x4000])
+      }
 
-    decoded = { channelData: [new Float32Array(0)], sampleRate: 48000 }
-    const mpegEmpty = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(mpegEmpty.ok, false)
-    assert.match(mpegEmpty.error, /mp3 decoded to no audio/)
+      decoded = { channelData: [new Float32Array(0)], sampleRate: 48000 }
+      const mpegEmpty = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(mpegEmpty.ok, false)
+      assert.match(mpegEmpty.error, /mp3 decoded to no audio/)
+    })
 
-    // 7. Unsupported content-type
-    restoreFetch()
-    restoreFetch = stubFetch(
-      async () =>
-        new Response(new Uint8Array([1, 2, 3, 4]), {
-          status: 200,
-          headers: { 'content-type': 'audio/wav' }
-        })
-    )
-    const unsupportedRes = await provider.synthesize('hi', 'en', 'v@m', signal)
-    assert.equal(unsupportedRes.ok, false)
-    assert.match(unsupportedRes.error, /unsupported content type/)
+    await t.test('rejects unsupported content-type', async () => {
+      restoreFetch?.()
+      restoreFetch = stubFetch(
+        async () =>
+          new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+            headers: { 'content-type': 'audio/wav' }
+          })
+      )
+      const unsupportedRes = await provider.synthesize('hi', 'en', 'v@m', signal)
+      assert.equal(unsupportedRes.ok, false)
+      assert.match(unsupportedRes.error, /unsupported content type/)
+    })
   })
 })

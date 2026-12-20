@@ -8,8 +8,9 @@ import { backupConfigFile, CONFIG_VERSION, compareVersion, migrateConfig } from 
 import { layoutProblems, legacyMemberFiles, moveToDiscordDir, scopeDirs, unmovedFiles } from '../../src/Migration/assets/layout'
 import { planAssets, preflightData } from '../../src/Migration/assets/plan'
 import { backup, readBackup, restore } from '../../src/Migration/backup'
+import { MONGO_TTS_PROVIDERS, preflightMongoDump } from '../../src/Migration/import-mongo'
 import { databaseLocked, integrityProblems, migrationNames, unmappedTTSTypes, vacuumInto } from '../../src/Migration/sqlite'
-import { mockSleep, withCwd, withTempDir } from '../helpers'
+import { mockSleep, silentLogger, withCwd, withTempDir } from '../helpers'
 
 const REPO_ROOT = resolve(__dirname, '../../..')
 const PRISMA_CLI = join(REPO_ROOT, 'node_modules/prisma/build/index.js')
@@ -274,5 +275,44 @@ describe('Config/Upgrade to configVersion 6.1', () => {
         assert.equal(existsSync('config-legacy.json'), true)
       })
     )
+  })
+})
+
+describe('MongoDB dump preflight & TTS mapping', () => {
+  it('maps legacy MongoDB TTS engines and validates NDJSON, array, and malformed dumps', async (t) => {
+    assert.equal(MONGO_TTS_PROVIDERS.get('WaveNet'), 'google-cloud')
+    assert.equal(MONGO_TTS_PROVIDERS.get('Legacy'), 'google-translate')
+
+    // Stub App.getApp for error logging inside preflightMongoDump
+    const appModule = require('../../src/App/App') as typeof import('../../src/App/App')
+    t.mock.method(appModule, 'getApp', () => ({ mainLogger: silentLogger() }) as ReturnType<typeof appModule.getApp>)
+
+    await withTempDir((tempDir) => {
+      const ndjsonPath = join(tempDir, 'ndjson.json')
+      writeFileSync(
+        ndjsonPath,
+        `${JSON.stringify({ serverID: 'g1', lang: 'en_US', voiceMessageTTS: { enabled: true, type: 'WaveNet' } })}\n${JSON.stringify({ serverID: 'g2' })}\n`
+      )
+      assert.equal(preflightMongoDump(ndjsonPath), true)
+
+      const arrayPath = join(tempDir, 'array.json')
+      writeFileSync(arrayPath, JSON.stringify([{ serverID: 'g3', channelID: 'c3' }]))
+      assert.equal(preflightMongoDump(arrayPath), true)
+
+      // Missing serverID, bad field types, malformed JSON, and missing file all return false
+      const badIdPath = join(tempDir, 'bad-id.json')
+      writeFileSync(badIdPath, JSON.stringify([{ lang: 'en_US' }]))
+      assert.equal(preflightMongoDump(badIdPath), false)
+
+      const badTtsPath = join(tempDir, 'bad-tts.json')
+      writeFileSync(badTtsPath, JSON.stringify({ serverID: 'g1', voiceMessageTTS: { enabled: 'yes' } }))
+      assert.equal(preflightMongoDump(badTtsPath), false)
+
+      const malformedPath = join(tempDir, 'malformed.json')
+      writeFileSync(malformedPath, '{not json')
+      assert.equal(preflightMongoDump(malformedPath), false)
+
+      assert.equal(preflightMongoDump(join(tempDir, 'missing.json')), false)
+    })
   })
 })
