@@ -1,194 +1,22 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import type { ILogObj, Logger } from 'tslog'
-import type { App } from '../../src/App/App'
 import { memberAssetDir, memberConfigFiles, unreadAssetFiles } from '../../src/Audio/AssetPaths'
-import { Audio, type TTSRequest } from '../../src/Audio/Audio'
-import type { AudioAsset } from '../../src/Audio/AudioAsset'
-import { AudioCache } from '../../src/Audio/AudioCache'
-import type { PlaybackQueue } from '../../src/Audio/PlaybackQueue'
+import type { TTSRequest } from '../../src/Audio/Audio'
 import type { TTSProvider } from '../../src/Audio/TTSProvider'
-import type { DbServerConfigManager, IServerConfig } from '../../src/Db/ServerConfig'
 import { DISCORD_SCOPE } from '../../src/Discord/Mapping'
-import type { Embed } from '../../src/Platform/Embed'
-import type { PlatformRuntime } from '../../src/Platform/Runtime'
-import type { ChannelRef, GuildKey } from '../../src/Platform/Scope'
-import type { ChannelView, MemberView, MessageView, VoiceStreamChange } from '../../src/Platform/Views'
-import type { VoicePlayback, VoiceSession } from '../../src/Platform/VoicePlayback'
-import type { PluginManager } from '../../src/Plugin/Core'
+import type { GuildKey } from '../../src/Platform/Scope'
+import type { ChannelView, MemberView, MessageView } from '../../src/Platform/Views'
 import { Lang } from '../../src/Shared/Lang'
-import type { CacheRefresh } from '../../src/VoiceLog/CacheRefresh'
 import { genVoiceLogEmbed } from '../../src/VoiceLog/Embeds'
 import { parseMessage } from '../../src/VoiceLog/MessageText'
 import { VoiceLogSetStatus } from '../../src/VoiceLog/Text'
-import { VoiceLog } from '../../src/VoiceLog/VoiceLog'
 import { makeServerConfig, silentLogger, withCwd, withTempDir } from '../helpers'
+import { makeVoiceLogHarness as makeHarness } from './harness'
 
 const GUILD_A: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-a' }
 const GUILD_B: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-b' }
-
-function makeFakeSession(initialChannelId: string) {
-  const enqueued: AudioAsset[] = []
-  let ready = true
-  let currentChannelId = initialChannelId
-  const session: VoiceSession = {
-    get channelId() {
-      return currentChannelId
-    },
-    init: false,
-    playback: {
-      enqueue(asset: AudioAsset) {
-        enqueued.push(asset)
-      }
-    } as unknown as PlaybackQueue,
-    isReady: () => ready,
-    switchChannel(next: string) {
-      currentChannelId = next
-    },
-    destroy() {
-      ready = false
-    }
-  }
-  return { session, enqueued }
-}
-
-function makeHarness(options: {
-  configs?: Map<string, IServerConfig>
-  providers?: TTSProvider[]
-  humanCounts?: Map<string, number | undefined>
-  canSendEmbeds?: boolean
-  cacheDir?: string
-  logger?: Logger<ILogObj>
-}) {
-  const lang = new Lang(silentLogger())
-  const logger = options.logger ?? silentLogger()
-  const sent: { channel: ChannelRef; embeds: Embed[] }[] = []
-  const sessions = new Map<string, ReturnType<typeof makeFakeSession>>()
-  const savedVoiceChannels = new Map<string, Map<string, boolean>>()
-  const configs = options.configs ?? new Map<string, IServerConfig>()
-
-  let onStreamCb: ((c: VoiceStreamChange) => void) | undefined
-
-  const playback: VoicePlayback = {
-    multiChannel: false,
-    joinTimeoutMs: 500,
-    connect(guild, channelId) {
-      const key = `${guild.guildId}:${channelId}`
-      const created = makeFakeSession(channelId)
-      sessions.set(key, created)
-      return created.session
-    },
-    adoptExisting: () => undefined,
-    humanCount: (ch) => (options.humanCounts?.has(ch.channelId) ? options.humanCounts.get(ch.channelId) : 1)
-  }
-
-  const platform: PlatformRuntime = {
-    scope: DISCORD_SCOPE,
-    logger,
-    text: {
-      canSendEmbeds: () => options.canSendEmbeds ?? true,
-      async send(channel, embeds) {
-        sent.push({ channel, embeds })
-        return { ok: true }
-      }
-    },
-    voice: playback,
-    selfUserId: () => 'bot-id',
-    onReady: () => undefined,
-    onMessage: () => undefined,
-    onVoicePresence: () => undefined,
-    onVoiceStream: (h) => {
-      onStreamCb = h
-    },
-    onCommand: () => undefined,
-    start: async () => undefined,
-    stop: async () => undefined
-  }
-
-  const serverConfig = {
-    async get(guild: GuildKey) {
-      return configs.get(guild.guildId) ?? null
-    },
-    async getOrCreate(guild: GuildKey) {
-      const existing = configs.get(guild.guildId)
-      if (existing) return existing
-      const created = makeServerConfig(guild.guildId, { channelID: '' })
-      configs.set(guild.guildId, created)
-      return created
-    },
-    async updateChannel(guild: GuildKey, channelID: string) {
-      const cfg = await serverConfig.getOrCreate(guild)
-      cfg.channelID = channelID
-    },
-    async updateLang(guild: GuildKey, nextLang: string) {
-      const cfg = await serverConfig.getOrCreate(guild)
-      cfg.lang = nextLang
-    },
-    async updateVoiceMessageTTS(guild: GuildKey, next: IServerConfig['voiceMessageTTS']) {
-      const cfg = await serverConfig.getOrCreate(guild)
-      cfg.voiceMessageTTS = next
-    },
-    async updateVoiceFallback(guild: GuildKey, next: IServerConfig['voiceFallback']) {
-      const cfg = await serverConfig.getOrCreate(guild)
-      cfg.voiceFallback = next
-    },
-    async setVoiceChannel(guild: GuildKey, channelId: string, active: boolean) {
-      const channels = savedVoiceChannels.get(guild.guildId) ?? new Map<string, boolean>()
-      channels.set(channelId, active)
-      savedVoiceChannels.set(guild.guildId, channels)
-    },
-    async removeVoiceChannel(guild: GuildKey, channelId?: string | { not: string }) {
-      const channels = savedVoiceChannels.get(guild.guildId)
-      if (!channels) return
-      if (channelId === undefined) channels.clear()
-      else if (typeof channelId === 'string') channels.delete(channelId)
-      else {
-        for (const id of [...channels.keys()]) {
-          if (id !== channelId.not) channels.delete(id)
-        }
-      }
-    },
-    async getVoiceChannels(guild: GuildKey) {
-      return [...(savedVoiceChannels.get(guild.guildId)?.keys() ?? [])]
-    },
-    async getActiveVoiceChannels() {
-      return []
-    }
-  } as unknown as DbServerConfigManager
-
-  const providerMap = new Map<string, TTSProvider>()
-  for (const p of options.providers ?? []) providerMap.set(p.id, p)
-  const cache = new AudioCache({ dir: options.cacheDir ?? join(tmpdir(), 'dvl-unused-cache'), logger })
-  const audio = new Audio(
-    providerMap,
-    { voiceOverwrites: [] } as unknown as PluginManager,
-    logger,
-    { systemProvider: 'sys-tts', systemLang: 'en-US', systemVoice: 'sys-voice' },
-    cache
-  )
-  const app = { lang, audio } as unknown as App
-  const voiceLog = new VoiceLog(platform, serverConfig, {} as CacheRefresh, app)
-
-  const flushQueue = async () => {
-    await (voiceLog as unknown as { queueTail: Promise<unknown> }).queueTail
-    // Let fire-and-forget announceMember/speak promises settle
-    await new Promise((resolve) => setImmediate(resolve))
-  }
-
-  return {
-    voiceLog,
-    lang,
-    sent,
-    sessions,
-    configs,
-    savedVoiceChannels,
-    emitStream: (c: VoiceStreamChange) => onStreamCb?.(c),
-    flushQueue
-  }
-}
 
 describe('VoiceLog TTS Error Deduplication (#554)', () => {
   it('deduplicates consecutive identical errors per (channel, provider), isolates channels/providers, and resets on live success', () => {

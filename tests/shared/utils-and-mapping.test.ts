@@ -25,27 +25,7 @@ import { OggOpusDemuxer, opusSamples } from '../../src/Fluxer/Voice/OggOpus'
 import { guildKeyString } from '../../src/Platform/Scope'
 import { Lang } from '../../src/Shared/Lang'
 import { writeAtomic } from '../../src/Shared/WriteAtomic'
-import { silentLogger, withTempDir } from '../helpers'
-
-function makeOggPage(segments: Buffer[], continued = false): Buffer {
-  const lacing: number[] = []
-  for (const seg of segments) {
-    let remaining = seg.length
-    while (remaining >= 255) {
-      lacing.push(255)
-      remaining -= 255
-    }
-    lacing.push(remaining)
-  }
-  const header = Buffer.alloc(27 + lacing.length)
-  header.write('OggS', 0, 'ascii')
-  header[5] = continued ? 1 : 0
-  header[26] = lacing.length
-  lacing.forEach((value, idx) => {
-    header[27 + idx] = value
-  })
-  return Buffer.concat([header, ...segments])
-}
+import { makeOggPage, silentLogger, withTempDir } from '../helpers'
 
 function makeOggContinuedStartPage(payload: Buffer): Buffer {
   // Packet split across page boundary: lacing table ends with 255 (no terminating <255 byte)
