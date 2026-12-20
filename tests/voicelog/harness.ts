@@ -49,7 +49,6 @@ export function makeVoiceLogHarness(options: VoiceLogHarnessOptions = {}) {
   const destroyed: string[] = []
   const dbCalls: string[] = []
 
-  let onReadyCb: (() => void) | undefined
   let onMessageCb: ((m: MessageView) => void) | undefined
   let onPresenceCb: ((c: VoicePresenceChange) => void) | undefined
   let onStreamCb: ((c: VoiceStreamChange) => void) | undefined
@@ -105,9 +104,7 @@ export function makeVoiceLogHarness(options: VoiceLogHarnessOptions = {}) {
     },
     voice: playback,
     selfUserId: () => options.selfUserId ?? 'bot-id',
-    onReady: (h) => {
-      onReadyCb = h
-    },
+    onReady: () => undefined,
     onMessage: (h) => {
       onMessageCb = h
     },
@@ -206,7 +203,6 @@ export function makeVoiceLogHarness(options: VoiceLogHarnessOptions = {}) {
     savedVoiceChannels,
     destroyed,
     dbCalls,
-    triggerReady: () => onReadyCb?.(),
     emitMessage: (m: MessageView) => onMessageCb?.(m),
     emitPresence: (c: VoicePresenceChange) => onPresenceCb?.(c),
     emitStream: (c: VoiceStreamChange) => onStreamCb?.(c),
