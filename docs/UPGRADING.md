@@ -6,6 +6,28 @@ The upgrade steps are in the [README](../README.md#upgrading). This page explain
 
 `pnpm migrate` first checks the data version record and the assets, and stops before touching the database if the record is malformed or newer than the code or an asset file is invalid (see [Data version](#data-version)). It then waits up to about 10 seconds if another connection holds the database locked, stops there if there is nothing to migrate, [backs up](#backups) the data, applies pending database migrations (`prisma migrate deploy`), imports the MongoDB dump if there is one (see the [MongoDB to SQLite migration guide](migration/MONGODB_TO_SQLITE_MIGRATION.md)), and upgrades the member files in `assets/` to the current [data version](#data-version). Running it again changes nothing and makes no backup.
 
+## Provider config keys and generic HTTP TTS (config version 6.2)
+
+**Breaking change:** the keys of `tts.providers` in `config.json` are now the provider ids:
+
+| Before | Now |
+| --- | --- |
+| `tts.providers.googleTTS` | `tts.providers.google-cloud` |
+| `tts.providers.xaiTTS` | `tts.providers.xai` |
+| `tts.providers.openrouterTTS` | `tts.providers.openrouter` |
+
+The first start moves the values to the new keys and removes the old ones, backs up the old file as `config-<old version>.json` (such as `config-6.1.json`) and exits with [code 78](#exit-code-78); check `config.json` and start again. A script of yours that reads the old keys must read the new ones. The provider ids themselves are unchanged, so the system voice, the member files, and the voice message and fallback settings stay as they are, and `pnpm migrate` has no data to convert.
+
+If a setting has different non-empty values in several places, the bot does not choose one. It exits with code 78, lists the paths (never the values), and leaves `config.json` as it is, without a backup. Delete the values you do not want, or make them equal, and start again. These places are compared, whether or not the new key is among those set:
+
+- Google Cloud `apiKey`: `tts.providers.google-cloud.apiKey`, `tts.providers.googleTTS.apiKey`, and `googleTTS.apiKey` and `googleAPIKey` at the top level
+- xAI `apiKey`: `tts.providers.xai.apiKey`, `tts.providers.xaiTTS.apiKey`, and `xaiTTS.apiKey` at the top level
+- OpenRouter `apiKey` and `instructions`, each on its own: `tts.providers.openrouter` and `tts.providers.openrouterTTS`
+
+Self-hosted servers with an OpenAI-compatible `/v1/audio/speech` can now be added to `tts.providers`, each under its own name; see the [README](../README.md#voice-activity-sound). Any other unknown key in `tts.providers`, which earlier versions removed, now stops the bot with code 78.
+
+To go back to the previous version, stop the bot, keep a copy of `config.json` if you changed it after the upgrade, check out and build the previous version, and restore the `config-<old version>.json` this upgrade made (such as `config-6.1.json`) as `config.json`. The previous version refuses to start on a config of version 6.2 (code 78). It has no self-hosted servers, so member files and servers set to one need another provider.
+
 ## OpenRouter TTS (config version 6.1)
 
 `config.json` gets `tts.providers.openrouterTTS` (`{ "apiKey": "", "instructions": "" }`) for the `openrouter` provider. The first start backs up the old file as `config-<old version>.json` and exits with [code 78](#exit-code-78); check `config.json` and start again. Nothing else changes.
@@ -76,6 +98,7 @@ The bot never migrates on its own. It exits with code 78 when it needs you befor
 - `config.json` does not exist. The bot generates an empty one; fill it in and start the bot again.
 - `config.json` has a config version newer than the code.
 - `config.json` has a `tts.systemVoice.provider` that is not a registered provider id. It logs the available ids.
+- `config.json` has different values for the same TTS provider setting, in an old and the new key or in several old keys, or an invalid entry in `tts.providers` (see [Provider config keys](#provider-config-keys-and-generic-http-tts-config-version-62)). It logs the paths (never a value) and does not change `config.json`.
 - `config.json` has an invalid `platform` block (see [Platform scope](#platform-scope-config-version-6-data-version-3)), or no platform is enabled. It logs what is wrong (never a token) and does not change `config.json`.
 - `config.json` has an older config version. The bot backs it up to `config-<old version>.json`, writes the migrated config and exits. Check `config.json`, then start the bot again yourself: pm2 does not restart it.
 
