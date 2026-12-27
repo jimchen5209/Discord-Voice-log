@@ -260,12 +260,12 @@ describe('OpenRouterTTS', () => {
         async () =>
           new Response(new Uint8Array([1, 2, 3, 4]), {
             status: 200,
-            headers: { 'content-type': 'audio/pcm' }
+            headers: { 'content-type': 'audio/pcm; channels=1' }
           })
       )
       const noRateRes = await provider.synthesize('hi', 'en', 'v@m', signal)
       assert.equal(noRateRes.ok, false)
-      assert.match(noRateRes.error, /without a valid rate or channels/)
+      assert.match(noRateRes.error, /unsupported content type \(audio\/pcm; channels=1\)/)
 
       restoreFetch()
       restoreFetch = stubFetch(
@@ -277,7 +277,7 @@ describe('OpenRouterTTS', () => {
       )
       const partialRes = await provider.synthesize('hi', 'en', 'v@m', signal)
       assert.equal(partialRes.ok, false)
-      assert.match(partialRes.error, /partial pcm frame/)
+      assert.match(partialRes.error, /partial frame/)
     })
 
     await t.test('decodes audio/mpeg float32 to s16 PCM and rejects empty decoded output', async () => {
