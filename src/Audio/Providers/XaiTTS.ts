@@ -19,7 +19,7 @@ export class XaiTTS implements TTSProvider {
   }
 
   public unavailableReason() {
-    return this.apiKey() || exists(XAI_TOKEN_FILE) ? undefined : 'tts.providers.xaiTTS.apiKey is not set in config.json and there is no xAI login (run `pnpm xai:login`)'
+    return this.apiKey() || exists(XAI_TOKEN_FILE) ? undefined : 'tts.providers.xai.apiKey is not set in config.json and there is no xAI login (run `pnpm xai:login`)'
   }
 
   public async synthesize(text: string, lang: string, voice: string, signal: AbortSignal): Promise<SynthesisResult> {
@@ -56,7 +56,7 @@ export class XaiTTS implements TTSProvider {
           .trim()
           .slice(0, 300)
         const message = `xAI TTS API responded ${res.status}: ${detail || 'no error details'}`
-        const hint = res.status === 403 && !apiKey ? '; the xAI login may not be allowed to use the API, set tts.providers.xaiTTS.apiKey instead' : ''
+        const hint = res.status === 403 && !apiKey ? '; the xAI login may not be allowed to use the API, set tts.providers.xai.apiKey instead' : ''
         this.logger.error(`${message}${hint}`)
         return { ok: false, error: message }
       }

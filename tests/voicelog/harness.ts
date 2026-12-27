@@ -196,6 +196,7 @@ export function makeVoiceLogHarness(options: VoiceLogHarnessOptions = {}) {
 
   return {
     voiceLog,
+    audio,
     lang,
     sent,
     sessions,

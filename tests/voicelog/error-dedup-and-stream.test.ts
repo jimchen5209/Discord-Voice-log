@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { memberAssetDir, memberConfigFiles, unreadAssetFiles } from '../../src/Audio/AssetPaths'
 import type { TTSRequest } from '../../src/Audio/Audio'
+import { OpenAISpeechTTS } from '../../src/Audio/Providers/OpenAISpeechTTS'
 import type { TTSProvider } from '../../src/Audio/TTSProvider'
 import { DISCORD_SCOPE } from '../../src/Discord/Mapping'
 import type { GuildKey } from '../../src/Platform/Scope'
@@ -12,13 +13,69 @@ import { Lang } from '../../src/Shared/Lang'
 import { genVoiceLogEmbed } from '../../src/VoiceLog/Embeds'
 import { parseMessage } from '../../src/VoiceLog/MessageText'
 import { VoiceLogSetStatus } from '../../src/VoiceLog/Text'
-import { makeServerConfig, silentLogger, withCwd, withTempDir } from '../helpers'
+import { makeServerConfig, silentLogger, stubFetch, withCwd, withTempDir } from '../helpers'
 import { makeVoiceLogHarness as makeHarness } from './harness'
 
 const GUILD_A: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-a' }
 const GUILD_B: GuildKey = { ...DISCORD_SCOPE, guildId: 'guild-b' }
 
 describe('VoiceLog TTS Error Deduplication (#554)', () => {
+  it('keeps a single 503 notification when the second error body is interrupted', async (t) => {
+    const logger = silentLogger()
+    const errors: string[] = []
+    logger.attachTransport((obj) => {
+      if (obj._meta.logLevelName === 'ERROR') errors.push(String(obj[0]))
+    })
+    const provider = new OpenAISpeechTTS('local', { type: 'openai-speech', endpoint: 'http://localhost/v1/audio/speech', model: '', apiKey: '' }, logger)
+    let calls = 0
+    t.after(
+      stubFetch(async () => {
+        calls++
+        const body = calls === 2 ? new ReadableStream({ pull: (controller) => controller.error(new TypeError('terminated')) }) : 'Service unavailable'
+        return new Response(body, { status: 503 })
+      })
+    )
+    await withTempDir(async (cacheDir) => {
+      const { audio, voiceLog, sent } = makeHarness({ providers: [provider], cacheDir })
+      const observer = voiceLog.ttsObserver(GUILD_A, 'vc-1')
+      for (let i = 0; i < 3; i++) await audio.tts({ provider: provider.id, text: 'hello', lang: 'en', voice: 'v' }, observer)
+      assert.equal(calls, 3)
+      assert.equal(errors[1], 'local TTS failed: responded 503: no error details')
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].embeds[0].description, 'local TTS failed: responded 503')
+    })
+  })
+
+  it('sends one self-hosted HTTP error across short texts until the status changes or synthesis succeeds', async (t) => {
+    const provider = new OpenAISpeechTTS('local', { type: 'openai-speech', endpoint: 'http://localhost/v1/audio/speech', model: '', apiKey: '' }, silentLogger())
+    let status = 503
+    t.after(
+      stubFetch(async () =>
+        status === 200 ? new Response(new Uint8Array(4), { headers: { 'content-type': 'audio/pcm; rate=48000; channels=2' } }) : new Response('Service unavailable', { status })
+      )
+    )
+    await withTempDir(async (cacheDir) => {
+      const { audio, voiceLog, sent } = makeHarness({ providers: [provider], cacheDir })
+      const observer = voiceLog.ttsObserver(GUILD_A, 'vc-1')
+      const speak = (text: string) => audio.tts({ provider: provider.id, text, lang: 'en', voice: 'v' }, observer)
+
+      for (const text of ['hello', 'a', 'hello']) await speak(text)
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].embeds[0].description, 'local TTS failed: responded 503')
+
+      status = 429
+      await speak('hello')
+      assert.equal(sent.length, 2)
+      assert.equal(sent[1].embeds[0].description, 'local TTS failed: responded 429')
+      status = 200
+      assert.ok(await speak('success'))
+      status = 429
+      await speak('hello')
+      assert.equal(sent.length, 3)
+      assert.equal(sent[2].embeds[0].description, 'local TTS failed: responded 429')
+    })
+  })
+
   it('deduplicates consecutive identical errors per (channel, provider), isolates channels/providers, and resets on live success', () => {
     const { voiceLog, sent } = makeHarness({})
     const obsCh1 = voiceLog.ttsObserver(GUILD_A, 'vc-1')

@@ -31,7 +31,7 @@ export class OpenRouterTTS implements TTSProvider {
   }
 
   public unavailableReason() {
-    return this.apiKey() ? undefined : 'tts.providers.openrouterTTS.apiKey is not set in config.json'
+    return this.apiKey() ? undefined : 'tts.providers.openrouter.apiKey is not set in config.json'
   }
 
   // Changing the instructions in config.json changes the audio, so cached files made with other instructions are not reused

@@ -7,7 +7,7 @@ import type { ConfigValue, PlatformConfig, SQLiteConfig } from '../Types'
 import { mergeDiscordConfig, mergeFluxerConfig, type RawPlatformConfig } from './Platform'
 import { mergeTTS, type RawTTSConfig } from './TTS'
 
-export const CONFIG_VERSION = 6.1
+export const CONFIG_VERSION = 6.2
 
 // config.json as read from disk, with every key any earlier version used
 export type RawConfig = RawPlatformConfig &
@@ -20,7 +20,7 @@ export type RawConfig = RawPlatformConfig &
   }
 
 export type MigratedConfig = Omit<ConfigValue, 'configVersion'> & {
-  // Problems that make the file unusable; never includes a token
+  // Problems that make the file unusable; never includes a token or another value from tts.providers
   problems: string[]
 }
 
@@ -36,13 +36,14 @@ export function mergeDebug(raw: RawConfig): boolean {
 
 export function migrateConfig(raw: RawConfig): MigratedConfig {
   const fluxer = mergeFluxerConfig(raw)
+  const tts = mergeTTS(raw)
   const platform: PlatformConfig = { discord: mergeDiscordConfig(raw), fluxer: fluxer.fluxer }
   return {
     platform,
-    tts: mergeTTS(raw),
+    tts: tts.tts,
     sqlite: mergeSQLite(raw),
     debug: mergeDebug(raw),
-    problems: [...fluxer.problems, ...validatePlatform(platform, fluxer.positions)]
+    problems: [...fluxer.problems, ...validatePlatform(platform, fluxer.positions), ...tts.problems]
   }
 }
 
