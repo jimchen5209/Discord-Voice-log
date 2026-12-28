@@ -34,7 +34,7 @@
 6. `pnpm migrate` (when there is something to migrate, it backs up your data first)
 7. `pnpm start`
 
-The bot does not migrate on its own: when its data needs migrating, it exits with code 78, and pm2 does not restart it. After the configVersion bump, the first `pm2 deploy` stops at `pnpm migrate` (it backs up the old config as `config-<old version>.json` and exits 78); check `config.json` and deploy again. For backups, restoring one and what to do when a migration fails, see [docs/UPGRADING.md](docs/UPGRADING.md).
+The bot does not migrate on its own: when its data needs migrating, it exits with code 78, and pm2 does not restart it. After the configVersion bump, the first `pm2 deploy` stops at `pnpm migrate` (it backs up the old config as `config-<old version>.json` and exits 78); check `config.json` and deploy again. When upgrading by hand, step 6 stops the same way before it migrates any data: check `config.json`, then run `pnpm migrate` again before step 7. For backups, restoring one and what to do when a migration fails, see [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## Database Migration
 
@@ -65,7 +65,7 @@ or place `<User ID>.json` into `assets/discord/` folder with:
   "switched_in": "<Text when switched into to the channel>"
 }
 ```
-If you want to use the new google cloud text to speech, be sure to have apiKey in the config, and json content is:
+If you want to use the new google cloud text to speech, set `tts.providers.google-cloud.apiKey` in the config, and json content is:
 ```json
 {
   "provider": "google-cloud",
@@ -79,7 +79,7 @@ If you want to use the new google cloud text to speech, be sure to have apiKey i
 ```
 `lang` and `voice` available from https://cloud.google.com/text-to-speech/docs/voices
 
-If you want to use xAI text to speech, set `tts.providers.xaiTTS.apiKey` in the config, or run `pnpm build` and then `pnpm xai:login` in the project root to sign in once in the browser, and json content is:
+If you want to use xAI text to speech, set `tts.providers.xai.apiKey` in the config, or run `pnpm build` and then `pnpm xai:login` in the project root to sign in once in the browser, and json content is:
 ```json
 {
   "provider": "xai",
@@ -93,13 +93,13 @@ If you want to use xAI text to speech, set `tts.providers.xaiTTS.apiKey` in the 
 ```
 `lang` is an [xAI language code](https://docs.x.ai/developers/model-capabilities/audio/text-to-speech#supported-languages) or `auto`, and `voice` is an [xAI voice](https://docs.x.ai/developers/model-capabilities/audio/text-to-speech#voices) such as `eve` or a custom voice ID. Both are sent as given; an empty `voice` uses xAI's default. When a server's `/voice tts` switches to xai, set `voice_lang` and `voice_name` to xAI values too.
 
-If the login stops working, the bot logs an error and skips that text: run `pnpm xai:login` again, or set `tts.providers.xaiTTS.apiKey` if xAI answers 403.
+If the login stops working, the bot logs an error and skips that text: run `pnpm xai:login` again, or set `tts.providers.xai.apiKey` if xAI answers 403.
 
-The login reuses the Grok CLI client id and is not an officially supported third-party use, so it may stop working; `tts.providers.xaiTTS.apiKey` is the fallback.
+The login reuses the Grok CLI client id and is not an officially supported third-party use, so it may stop working; `tts.providers.xai.apiKey` is the fallback.
 
 The login is saved to `xai-oauth.json` next to `config.json`; delete it to sign out.
 
-If you want to use OpenRouter text to speech, set `tts.providers.openrouterTTS.apiKey` (an [OpenRouter API key](https://openrouter.ai/settings/keys)) in the config, and json content is:
+If you want to use OpenRouter text to speech, set `tts.providers.openrouter.apiKey` (an [OpenRouter API key](https://openrouter.ai/settings/keys)) in the config, and json content is:
 ```json
 {
   "provider": "openrouter",
@@ -115,11 +115,51 @@ The bot supports the xAI, Gemini, ElevenLabs, MiniMax and StepFun speech models 
 
 - `voice` (and `voice_name` in `/voice tts`) is `voice_name@model_id`, split on the last `@`, such as `eve@x-ai/grok-voice-tts-1.0`, `Kore@google/gemini-3.8-flash-tts`, `george@elevenlabs/eleven-flash-v2.5`, `English_expressive_narrator@minimax/speech-2.8-turbo` or `lively-girl@stepfun/stepaudio-3-tts`. The [speech models API](https://openrouter.ai/api/v1/audio/speech/models) lists every model and its voices (`supported_parameters.voice`). Without an `@`, the whole string is the model and no voice is sent, as with nothing before the `@`; OpenRouter then serves the request only from a provider with a default voice and rejects it otherwise.
 - `lang` (and `voice_lang` in `/voice tts`) is sent as xAI's language option as a BCP 47 tag (`en_US` is sent as `en-US`) and as ElevenLabs' as the base code (`en-US` is sent as `en`); OpenRouter forwards only the option of the provider that serves the request. `auto` is sent to xAI only, which then detects the language from the text, and ElevenLabs detects it without the option. Gemini, MiniMax and StepFun take the language from the text or the voice (MiniMax voice names include the language, such as `English_expressive_narrator`). The server default `voice_lang` is `en-US`, so set it with `/voice tts` when the voice messages are in another language.
-- `tts.providers.openrouterTTS.instructions` in the config holds delivery instructions, such as `Speak in a calm voice.`, sent with every OpenRouter request when it is not empty. Of the supported models only Gemini takes them; requests to the others still succeed with instructions set. Put directions there, not in the text: Gemini reads the text verbatim, so directions written in it are spoken. Changing the instructions makes the bot synthesize cached texts again.
+- `tts.providers.openrouter.instructions` in the config holds delivery instructions, such as `Speak in a calm voice.`, sent with every OpenRouter request when it is not empty. Of the supported models only Gemini takes them; requests to the others still succeed with instructions set. Put directions there, not in the text: Gemini reads the text verbatim, so directions written in it are spoken. Changing the instructions makes the bot synthesize cached texts again.
 - Some OpenRouter speech models are language models, so the text they read (such as user or channel names) can act as instructions to them: they may then say something other than the text.
 - When a request fails, the bot logs the error; for a member announcement it plays the member's wav file instead, if there is one.
 
-The first start after upgrading to config version 6.1 saves the old file as `config-<old version>.json` and exits; check `config.json` and start again.
+If you want to use a self-hosted text to speech server with an OpenAI-compatible `POST /v1/audio/speech` (such as a server for F5-TTS or GPT-SoVITS), add it to `tts.providers` in the config under a name of your choice, as many as you need:
+```json
+"tts": {
+  "providers": {
+    "google-cloud": { "apiKey": "" },
+    "xai": { "apiKey": "" },
+    "openrouter": { "apiKey": "", "instructions": "" },
+    "f5-tts": {
+      "type": "openai-speech",
+      "endpoint": "http://127.0.0.1:8000/v1/audio/speech",
+      "model": "f5-tts",
+      "apiKey": ""
+    },
+    "gpt-sovits": {
+      "type": "openai-speech",
+      "endpoint": "http://127.0.0.1:9881/v1/audio/speech",
+      "model": "gpt-sovits",
+      "apiKey": ""
+    }
+  }
+}
+```
+and json content is:
+```json
+{
+  "provider": "<the name in tts.providers, such as f5-tts>",
+  "lang": "zh-TW",
+  "voice": "<voice name on your server>",
+  "join": "<Text when connected to the channel>",
+  "left": "<Text when left the channel>",
+  "switched_out": "<Text when switched out from the channel>",
+  "switched_in": "<Text when switched into to the channel>"
+}
+```
+- The name is the provider id, used in the json files, `/voice tts` and `tts.systemVoice.provider`, so do not change it later. It takes 1 to 64 letters, digits, `-` or `_`, and cannot be the name of a built-in provider. Write each name only once: when it is repeated, only the last entry is read. Restart the bot after adding one.
+- `type` is always `openai-speech`, and `endpoint` is the full URL of the request; nothing is added to it. `model` and `apiKey` are optional; `apiKey` is sent as a Bearer token when it is not empty. Any other field, such as a misspelled one, stops the bot at startup.
+- `lang` is not sent: the server takes the language from the text. It must still have a value in the json file, as a file with an empty `lang` is not spoken.
+- `voice` (and `voice_name` in `/voice tts`) is sent as given. When a server's `/voice tts` or `/voice fallback set` switches to a self-hosted provider, set `voice_name` to a voice on your server too, and set `tts.systemVoice.voice` when `tts.systemVoice.provider` is one: a value that was never set, or an empty `tts.systemVoice.voice`, is a Google voice name, which your server may reject.
+- The server must answer with a 16-bit PCM WAV, at a sample rate of 8 kHz or more, within 30 seconds, including any time the request waits in its queue. MP3 is not supported. A failed request is not retried.
+
+The first start after upgrading to config version 6.2 saves the old file as `config-<old version>.json` and exits; check `config.json` and start again. The provider settings in it have new names, see [docs/UPGRADING.md](docs/UPGRADING.md#provider-config-keys-and-generic-http-tts-config-version-62). If an old and a new name hold different values, or `tts.providers` has an unknown key, it exits without a backup and leaves `config.json` unchanged: fix the paths it logs and start again.
 
 Files in the old format (`use_wave_tts` instead of `provider`) are converted by `pnpm migrate` when upgrading to [data version](docs/UPGRADING.md#data-version) 2; see the [TTS provider migration guide](docs/migration/TTS_PROVIDER_MIGRATION.md). Files added later must use `provider`; files without a usable `provider` are skipped with an error. Upgrading to data version 3 moves the files from `assets/` into `assets/discord/`; files put directly into `assets/` after that are not read (the bot logs a warning at startup).
 

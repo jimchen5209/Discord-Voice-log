@@ -1,6 +1,7 @@
 import type { MPEGDecoderWebWorker } from 'mpg123-decoder'
 import type { ILogObj, Logger } from 'tslog'
 import { fetchWithRetry } from '../FetchWithRetry'
+import { pcmToStereo48k, toStereo48k } from '../Pcm'
 import type { SynthesisResult, TTSProvider } from '../TTSProvider'
 
 // OpenRouter text to speech as 48kHz stereo pcm. pcm is requested first; a model that rejects the format (a 400 naming it)
@@ -30,7 +31,7 @@ export class OpenRouterTTS implements TTSProvider {
   }
 
   public unavailableReason() {
-    return this.apiKey() ? undefined : 'tts.providers.openrouterTTS.apiKey is not set in config.json'
+    return this.apiKey() ? undefined : 'tts.providers.openrouter.apiKey is not set in config.json'
   }
 
   // Changing the instructions in config.json changes the audio, so cached files made with other instructions are not reused
@@ -135,19 +136,9 @@ export class OpenRouterTTS implements TTSProvider {
       return { ok: false, error: `OpenRouter TTS returned no usable audio (${type || 'no content type'})` }
     }
 
-    if (/^audio\/pcm\s*(;|$)/i.test(type)) {
-      const rate = Number(/rate=(\d+)/i.exec(type)?.[1])
-      const channels = Number(/channels=(\d+)/i.exec(type)?.[1] ?? '1')
-      if (!rate || !channels) {
-        this.logger.error(`OpenRouter TTS returned pcm without a valid rate or channels (${type}, ${body.length} bytes)`)
-        return { ok: false, error: `OpenRouter TTS returned pcm without a valid rate or channels (${type})` }
-      }
-      if (body.length % (2 * channels) !== 0) {
-        this.logger.error(`OpenRouter TTS returned a partial pcm frame (${type}, ${body.length} bytes)`)
-        return { ok: false, error: `OpenRouter TTS returned a partial pcm frame (${type})` }
-      }
-      return { ok: true, audio: toStereo48k(new Int16Array(body.buffer, body.byteOffset, body.length / 2), rate, channels) }
-    }
+    // Without a rate it is unsupported, and the error below shows the header
+    const rate = /^audio\/pcm\s*;.*?rate=(\d+)/i.exec(type)?.[1]
+    if (rate) return { ok: true, audio: pcmToStereo48k(body, Number(rate), Number(/channels=(\d+)/i.exec(type)?.[1] ?? '1')) }
 
     if (/^audio\/mpeg\s*(;|$)/i.test(type)) {
       const { channelData, sampleRate } = await this.decode(body)
@@ -183,22 +174,4 @@ export function languageOptions(lang: string) {
     elevenlabs: { language_code: tag.split('-')[0].toLowerCase() }, // ISO 639-1
     xai: { language: tag } // BCP 47 or auto
   }
-}
-
-// Interleaved s16 at any rate to 48kHz stereo by linear interpolation, keeping the first two channels
-function toStereo48k(input: Int16Array, rate: number, channels: number) {
-  if (rate === 48000 && channels === 2) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-  const frames = input.length / channels
-  const step = rate / 48000
-  const output = new Int16Array(Math.round(frames / step) * 2)
-  for (let i = 0; i < output.length / 2; i++) {
-    const pos = i * step
-    const j = Math.floor(pos)
-    const k = Math.min(j + 1, frames - 1)
-    for (let c = 0; c < 2; c++) {
-      const ch = Math.min(c, channels - 1)
-      output[i * 2 + c] = Math.round(input[j * channels + ch] + (input[k * channels + ch] - input[j * channels + ch]) * (pos - j))
-    }
-  }
-  return new Uint8Array(output.buffer)
 }

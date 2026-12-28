@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import Database from 'better-sqlite3'
 import { backupConfigFile, CONFIG_VERSION, compareVersion, migrateConfig } from '../../src/Config/Upgrade'
+import { mergeTTS, type RawTTSConfig } from '../../src/Config/Upgrade/TTS'
 import { layoutProblems, legacyMemberFiles, moveToDiscordDir, scopeDirs, unmovedFiles } from '../../src/Migration/assets/layout'
 import { planAssets, preflightData } from '../../src/Migration/assets/plan'
 import { backup, readBackup, restore } from '../../src/Migration/backup'
@@ -206,11 +207,12 @@ describe('Migration backup/restore & asset layout/plan', () => {
   })
 })
 
-describe('Config/Upgrade to configVersion 6.1', () => {
-  it('compares versions and upgrades legacy configs to 6.1 while preserving existing user fields and populating defaults', () => {
+describe('Config/Upgrade to configVersion 6.2', () => {
+  it('compares versions and upgrades legacy configs to 6.2 while preserving existing user fields and populating defaults', () => {
     assert.equal(compareVersion(undefined), 'older')
     assert.equal(compareVersion(5), 'older')
     assert.equal(compareVersion(6), 'older')
+    assert.equal(compareVersion(6.1), 'older')
     assert.equal(compareVersion(CONFIG_VERSION), 'same')
     assert.equal(compareVersion(7), 'newer')
 
@@ -228,9 +230,7 @@ describe('Config/Upgrade to configVersion 6.1', () => {
     assert.equal(legacy.platform.discord.enabled, true)
     assert.equal(legacy.platform.discord.botToken, 'discord-legacy-token')
     assert.deepEqual(legacy.platform.discord.admins, ['admin-1'])
-    assert.equal(legacy.tts.providers.googleTTS.apiKey, 'g-key-legacy')
-    assert.equal(legacy.tts.providers.openrouterTTS.apiKey, '')
-    assert.equal(legacy.tts.providers.openrouterTTS.instructions, '')
+    assert.deepEqual(legacy.tts.providers, { 'google-cloud': { apiKey: 'g-key-legacy' }, xai: { apiKey: '' }, openrouter: { apiKey: '', instructions: '' } })
     assert.deepEqual(legacy.tts.systemVoice, { provider: 'google-cloud', lang: 'zh-TW', voice: 'cmn-TW-Wavenet-A' })
     assert.equal(legacy.debug, true)
     assert.equal(legacy.sqlite.databaseUrl, 'file:./prisma/voice-log.db')
@@ -253,14 +253,102 @@ describe('Config/Upgrade to configVersion 6.1', () => {
     assert.equal(v6.platform.discord.enabled, false)
     assert.equal(v6.platform.fluxer.length, 1)
     assert.equal(v6.platform.fluxer[0].voice, true)
-    assert.equal(v6.tts.providers.openrouterTTS.apiKey, 'sk-or-1')
-    assert.equal(v6.tts.providers.openrouterTTS.instructions, 'be brief')
-    assert.equal(v6.tts.providers.xaiTTS.apiKey, 'xai-1')
+    assert.deepEqual(v6.tts.providers, { 'google-cloud': { apiKey: '' }, xai: { apiKey: 'xai-1' }, openrouter: { apiKey: 'sk-or-1', instructions: 'be brief' } })
     assert.equal(v6.sqlite.databaseUrl, 'file:./custom.db')
     assert.equal(
       v6.problems.some((p) => p.includes('platform.fluxer[1] must be an object')),
       true
     )
+  })
+
+  it('takes each provider setting from any older key, ignoring empty sources and accepting equal ones', () => {
+    // [config, resulting google-cloud, xai and openrouter apiKey and openrouter instructions]
+    const cases: [RawTTSConfig, string, string, string, string][] = [
+      [{ googleTTS: { apiKey: 'g' }, xaiTTS: { apiKey: 'x' } }, 'g', 'x', '', ''],
+      [{ googleAPIKey: 'g', tts: { providers: { 'google-cloud': { apiKey: '' }, googleTTS: { apiKey: '' } } } }, 'g', '', '', ''],
+      [{ googleAPIKey: 'g', googleTTS: { apiKey: 'g' }, tts: { providers: { googleTTS: { apiKey: 'g' }, 'google-cloud': { apiKey: 'g' } } } }, 'g', '', '', ''],
+      [{ tts: { providers: { xai: { apiKey: 'x' }, xaiTTS: { apiKey: '' }, openrouter: {}, openrouterTTS: { apiKey: 'o', instructions: 'i' } } } }, '', 'x', 'o', 'i']
+    ]
+    for (const [raw, google, xai, openrouter, instructions] of cases) {
+      const { tts, problems } = mergeTTS(raw)
+      assert.deepEqual(problems, [])
+      assert.deepEqual(tts.providers, { 'google-cloud': { apiKey: google }, xai: { apiKey: xai }, openrouter: { apiKey: openrouter, instructions } })
+    }
+  })
+
+  it('reports sources with different values by path, all at once and without the values', () => {
+    // [config, the paths of each conflict]
+    const cases: [RawTTSConfig, string[][]][] = [
+      [
+        { tts: { providers: { googleTTS: { apiKey: 'secret-1' }, 'google-cloud': { apiKey: 'secret-2' } } } },
+        [['tts.providers.google-cloud.apiKey', 'tts.providers.googleTTS.apiKey']]
+      ],
+      [{ googleTTS: { apiKey: 'secret-1' }, tts: { providers: { 'google-cloud': { apiKey: 'secret-2' } } } }, [['tts.providers.google-cloud.apiKey', 'googleTTS.apiKey']]],
+      [{ googleAPIKey: 'secret-1', tts: { providers: { 'google-cloud': { apiKey: 'secret-2' } } } }, [['tts.providers.google-cloud.apiKey', 'googleAPIKey']]],
+      [{ xaiTTS: { apiKey: 'secret-1' }, tts: { providers: { xai: { apiKey: 'secret-2' } } } }, [['tts.providers.xai.apiKey', 'xaiTTS.apiKey']]],
+      // Older sources only
+      [{ googleAPIKey: 'secret-1', googleTTS: { apiKey: 'secret-2' } }, [['googleTTS.apiKey', 'googleAPIKey']]],
+      [{ googleTTS: { apiKey: 'secret-1' }, tts: { providers: { googleTTS: { apiKey: 'secret-2' } } } }, [['tts.providers.googleTTS.apiKey', 'googleTTS.apiKey']]],
+      [{ googleAPIKey: 'secret-1', tts: { providers: { googleTTS: { apiKey: 'secret-2' } } } }, [['tts.providers.googleTTS.apiKey', 'googleAPIKey']]],
+      [
+        { googleAPIKey: 'secret-1', googleTTS: { apiKey: 'secret-2' }, tts: { providers: { googleTTS: { apiKey: 'secret-3' } } } },
+        [['tts.providers.googleTTS.apiKey', 'googleTTS.apiKey', 'googleAPIKey']]
+      ],
+      [{ xaiTTS: { apiKey: 'secret-1' }, tts: { providers: { xaiTTS: { apiKey: 'secret-2' } } } }, [['tts.providers.xaiTTS.apiKey', 'xaiTTS.apiKey']]],
+      // Several at once
+      [
+        {
+          tts: {
+            providers: {
+              xaiTTS: { apiKey: 'secret-1' },
+              xai: { apiKey: 'secret-2' },
+              openrouterTTS: { apiKey: 'secret-3', instructions: 'secret-4' },
+              openrouter: { apiKey: 'secret-5', instructions: 'secret-6' }
+            }
+          }
+        },
+        [
+          ['tts.providers.xai.apiKey', 'tts.providers.xaiTTS.apiKey'],
+          ['tts.providers.openrouter.apiKey', 'tts.providers.openrouterTTS.apiKey'],
+          ['tts.providers.openrouter.instructions', 'tts.providers.openrouterTTS.instructions']
+        ]
+      ]
+    ]
+    for (const [raw, conflicts] of cases) {
+      const problems = migrateConfig(raw).problems.join('; ')
+      const expected = conflicts.map((paths) => `${paths.join(' and ')} have different values`).join('; ')
+      assert.ok(problems.includes(`${expected}. Update config.json`), problems)
+      assert.doesNotMatch(problems, /secret/)
+    }
+  })
+
+  it('keeps openai-speech entries under their key and rejects unusable ones', () => {
+    const type = 'openai-speech'
+    const endpoint = 'http://127.0.0.1:8000/v1/audio/speech'
+    const { tts, problems } = mergeTTS({
+      tts: { providers: { 'f5-tts': { type, endpoint }, 'gpt-sovits': { type, endpoint, model: 'm', apiKey: 'k' } }, systemVoice: { provider: 'f5-tts' } }
+    })
+    assert.deepEqual(problems, [])
+    assert.deepEqual(tts.providers['f5-tts'], { type, endpoint, model: '', apiKey: '' })
+    assert.deepEqual(tts.providers['gpt-sovits'], { type, endpoint, model: 'm', apiKey: 'k' })
+    assert.equal(tts.systemVoice.provider, 'f5-tts')
+
+    // JSON text, since __proto__ is a key of the object only when parsed
+    const entry = JSON.stringify({ type, endpoint, apiKey: 'secret' })
+    const invalid: [string, RegExp][] = [
+      ...['google-translate', 'google-cloud', 'xai', 'openrouter', 'googleTTS'].map((id): [string, RegExp] => [`{"${id}":${entry}}`, /name of a built-in provider/]),
+      ...['__proto__', 'prototype', 'constructor', '', 'a b', 'f5.tts', '語音', 'x'.repeat(65)].map((id): [string, RegExp] => [`{"${id}":${entry}}`, /not a usable provider name/]),
+      ...['{}', 'null', '"text"', '{"type":"other","apiKey":"secret"}'].map((value): [string, RegExp] => [`{"f5-tts":${value}}`, /"f5-tts"\]\.type must be "openai-speech"/]),
+      [`{"f5-tts":{"type":"${type}","endpoint":"${endpoint}","apikey":"secret"}}`, /"f5-tts"\] has unknown fields: apikey$/],
+      [`{"f5-tts":{"type":"${type}"}}`, /needs an endpoint/],
+      [`{"f5-tts":{"type":"${type}","endpoint":"${endpoint}","model":1}}`, /must be strings/]
+    ]
+    for (const [providers, expected] of invalid) {
+      const result = mergeTTS({ tts: { providers: JSON.parse(providers) } })
+      assert.equal(result.problems.length, 1, providers)
+      assert.match(result.problems[0], expected)
+      assert.doesNotMatch(result.problems[0], /secret/)
+    }
   })
 
   it('backupConfigFile copies config.json to incremental non-clobbering filenames', async () => {

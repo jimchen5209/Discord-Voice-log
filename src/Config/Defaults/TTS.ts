@@ -12,9 +12,9 @@ export function defaultSystemVoice(): SystemVoiceConfig {
 export function defaultTTS(): TTSConfig {
   return {
     providers: {
-      googleTTS: { apiKey: '' },
-      xaiTTS: { apiKey: '' },
-      openrouterTTS: { apiKey: '', instructions: '' }
+      'google-cloud': { apiKey: '' },
+      xai: { apiKey: '' },
+      openrouter: { apiKey: '', instructions: '' }
     },
     systemVoice: defaultSystemVoice()
   }

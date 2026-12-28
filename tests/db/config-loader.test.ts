@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { describe, it, type TestContext } from 'node:test'
 import { Config } from '../../src/Config'
 import { CONFIG_VERSION } from '../../src/Config/Upgrade'
@@ -50,7 +50,7 @@ describe('Config loader (src/Config/index.ts)', () => {
               fluxer: []
             },
             tts: {
-              providers: { googleTTS: { apiKey: 'g-1' }, xaiTTS: { apiKey: '' }, openrouterTTS: { apiKey: '', instructions: '' } },
+              providers: { 'google-cloud': { apiKey: 'g-1' }, xai: { apiKey: '' }, openrouter: { apiKey: '', instructions: '' } },
               systemVoice: { provider: 'google-translate', lang: 'en', voice: '' }
             },
             sqlite: { databaseUrl: 'file:./custom.db' },
@@ -59,7 +59,7 @@ describe('Config loader (src/Config/index.ts)', () => {
         )
         const cfg = new Config(silentLogger())
         assert.equal(cfg.platform.discord.botToken, 'tok-ok')
-        assert.equal(cfg.tts.providers.googleTTS.apiKey, 'g-1')
+        assert.equal(cfg.tts.providers['google-cloud'].apiKey, 'g-1')
         assert.equal(cfg.sqlite.databaseUrl, 'file:./custom.db')
         assert.equal(cfg.debug, true)
       })
@@ -86,7 +86,67 @@ describe('Config loader (src/Config/index.ts)', () => {
         const upgraded = JSON.parse(readFileSync('config.json', 'utf-8'))
         assert.equal(upgraded.configVersion, CONFIG_VERSION)
         assert.equal(upgraded.platform.discord.botToken, 'legacy-tok')
-        assert.equal(upgraded.tts.providers.googleTTS.apiKey, 'g-legacy')
+        assert.equal(upgraded.tts.providers['google-cloud'].apiKey, 'g-legacy')
+      })
+    )
+  })
+
+  it('moves the 6.1 provider keys to the provider ids, keeping self-hosted entries and the system voice', async (t) => {
+    mockExit(t)
+    const selfHosted = { type: 'openai-speech', endpoint: 'http://127.0.0.1:8000/v1/audio/speech' }
+    const tts = {
+      providers: { googleTTS: { apiKey: 'g' }, xaiTTS: { apiKey: 'x' }, openrouterTTS: { apiKey: 'o', instructions: 'calm' }, 'f5-tts': selfHosted },
+      systemVoice: { provider: 'f5-tts', lang: 'zh-TW', voice: 'v' }
+    }
+    const expected = {
+      providers: { 'google-cloud': { apiKey: 'g' }, xai: { apiKey: 'x' }, openrouter: { apiKey: 'o', instructions: 'calm' }, 'f5-tts': { ...selfHosted, model: '', apiKey: '' } },
+      systemVoice: tts.systemVoice
+    }
+    await withTempDir((tempDir) =>
+      withCwd(tempDir, () => {
+        const before = JSON.stringify({ configVersion: 6.1, tts })
+        writeFileSync('config.json', before)
+        assert.throws(
+          () => new Config(silentLogger()),
+          (err: unknown) => err instanceof ExitError && err.code === EXIT_NO_RESTART
+        )
+        assert.equal(readFileSync('config-6.1.json', 'utf-8'), before)
+        assert.deepEqual(JSON.parse(readFileSync('config.json', 'utf-8')).tts, expected)
+
+        // The upgraded file loads, and is saved again unchanged
+        assert.deepEqual(new Config(silentLogger()).tts, expected)
+        assert.deepEqual(JSON.parse(readFileSync('config.json', 'utf-8')).tts, expected)
+
+        // Older keys in a file that already has the current version are moved too, without a restart
+        writeFileSync('config.json', JSON.stringify({ configVersion: CONFIG_VERSION, tts }))
+        assert.deepEqual(new Config(silentLogger()).tts, expected)
+        assert.deepEqual(JSON.parse(readFileSync('config.json', 'utf-8')).tts, expected)
+        assert.deepEqual(readdirSync('.').sort(), ['config-6.1.json', 'config.json'])
+      })
+    )
+  })
+
+  it('exits without a backup or a change when provider settings conflict or a self-hosted entry is invalid', async (t) => {
+    mockExit(t)
+    const configs = [
+      { tts: { providers: { googleTTS: { apiKey: 'a' }, 'google-cloud': { apiKey: 'b' } } } },
+      { googleAPIKey: 'a', googleTTS: { apiKey: 'b' } },
+      { tts: { providers: { 'f5-tts': { endpoint: 'http://127.0.0.1:8000/v1/audio/speech' } } } }
+    ]
+    await withTempDir((tempDir) =>
+      withCwd(tempDir, () => {
+        for (const configVersion of [6.1, CONFIG_VERSION]) {
+          for (const config of configs) {
+            const before = JSON.stringify({ configVersion, ...config })
+            writeFileSync('config.json', before)
+            assert.throws(
+              () => new Config(silentLogger()),
+              (err: unknown) => err instanceof ExitError && err.code === EXIT_NO_RESTART
+            )
+            assert.equal(readFileSync('config.json', 'utf-8'), before)
+            assert.deepEqual(readdirSync('.'), ['config.json'])
+          }
+        }
       })
     )
   })
